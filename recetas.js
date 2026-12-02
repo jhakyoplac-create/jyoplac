@@ -139,6 +139,15 @@ function tieneReceta() {
   return true;
 }
 
+/* La receta en dos bloques (pedido de Oral Clinik, 2026-12-02): arriba, en
+   Medicamentos, solo que se receta y cuanto (medicamento, dosis, presentacion
+   y cantidad); abajo, en Indicaciones, una linea por cada medicamento con
+   cuanto tomar, la via, la frecuencia y los dias, y debajo el texto libre.
+   En EmpresaFacil la tienen Oral Clinik y Aurea; aqui, CM (2026-12-02). */
+function recetaEnDosBloques() {
+  return true;
+}
+
 /* Las sugerencias del buscador CIE-10: por nombre o por codigo, sin tildes,
    las ocho primeras. */
 const sinTildes = (texto) => String(texto || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
@@ -159,9 +168,11 @@ const FRECUENCIAS = ["Cada 4 horas", "Cada 6 horas", "Cada 8 horas", "Cada 12 ho
 const VIAS = ["Oral", "Tópica", "Inyectable", "Sublingual"];
 const PRESENTACIONES = ["Tableta", "Cápsula", "Jarabe", "Suspensión", "Ampolla", "Gel", "Crema", "Enjuague bucal", "Gotas", "Sobre", "Otro"];
 
-function filaDeMedicamento(item = {}) {
+function filaDeMedicamento(item = {}, clave = uid("rxf")) {
+  const enDos = recetaEnDosBloques();
   const opciones = PRESENTACIONES.map((valor) => `<option value="${escapeHtml(valor)}"${valor === (item.presentacion || "Tableta") ? " selected" : ""}>${escapeHtml(valor)}</option>`).join("");
-  return `<div class="rx-med-fila">
+  // la clave une cada medicamento con su linea de indicaciones
+  return `<div class="rx-med-fila${enDos ? " rx-med-corta" : ""}" data-k="${escapeHtml(clave)}">
     <input data-rx="medicamento" value="${escapeHtml(item.medicamento || "")}" maxlength="80" placeholder="Medicamento" aria-label="Medicamento" autocomplete="off" />
     <select data-rx="dosis" aria-label="Dosis">
       <option value="">Dosis</option>
@@ -171,24 +182,128 @@ function filaDeMedicamento(item = {}) {
     </select>
     <select data-rx="presentacion" aria-label="Presentación">${opciones}</select>
     <input data-rx="cantidad" value="${escapeHtml(item.cantidad || "")}" maxlength="10" inputmode="numeric" placeholder="Cant." aria-label="Cantidad" />
-    <select data-rx="via" aria-label="Vía">${VIAS.map((valor) => `<option value="${escapeHtml(valor)}"${valor === (item.via || "Oral") ? " selected" : ""}>${escapeHtml(valor)}</option>`).join("")}</select>
-    <select data-rx="frecuencia" aria-label="Frecuencia">
-      <option value="">Frecuencia</option>
-      ${FRECUENCIAS.map((valor) => `<option value="${escapeHtml(valor)}"${valor === item.frecuencia ? " selected" : ""}>${escapeHtml(valor)}</option>`).join("")}
-      <option value="__otra">Otra…</option>
-    </select>
-    <input data-rx="dias" value="${escapeHtml(item.dias || "")}" maxlength="3" inputmode="numeric" placeholder="Días" aria-label="Duración en días" />
+    ${enDos ? "" : camposDeComoTomarlo(item)}
     <!-- en la tablet el teclado no manda Enter: el + abre la fila de abajo (pedido 2026-11-09) -->
     <button class="rx-mas" type="button" title="Agregar otro medicamento debajo" aria-label="Agregar otro medicamento" data-rx-agregar>+</button>
     <button class="rx-quitar" type="button" title="Quitar este medicamento" data-rx-quitar>×</button>
   </div>`;
 }
 
+/* Via, frecuencia y dias: en la fila del medicamento o, en la receta de dos
+   bloques, en su linea de indicaciones. */
+function camposDeComoTomarlo(item = {}) {
+  const frecuenciaEscrita = item.frecuencia && !FRECUENCIAS.includes(item.frecuencia);
+  return `<select data-rx="via" aria-label="Vía">${VIAS.map((valor) => `<option value="${escapeHtml(valor)}"${valor === (item.via || "Oral") ? " selected" : ""}>${escapeHtml(valor)}</option>`).join("")}</select>
+    <select data-rx="frecuencia" aria-label="Frecuencia">
+      <option value="">Frecuencia</option>
+      ${FRECUENCIAS.map((valor) => `<option value="${escapeHtml(valor)}"${valor === item.frecuencia ? " selected" : ""}>${escapeHtml(valor)}</option>`).join("")}
+      ${frecuenciaEscrita ? `<option value="${escapeHtml(item.frecuencia)}" selected>${escapeHtml(item.frecuencia)}</option>` : ""}
+      <option value="__otra">Otra…</option>
+    </select>
+    <input data-rx="dias" value="${escapeHtml(item.dias || "")}" maxlength="3" inputmode="numeric" placeholder="Días" aria-label="Duración en días" />`;
+}
+
+const nombreConDosis = (item = {}) => [item.medicamento, item.dosis].map((parte) => String(parte || "").trim()).filter(Boolean).join(" ");
+
+/* La linea de indicaciones de un medicamento: el nombre se pone solo y el
+   doctor dice cuanto tomar cada vez, por donde, cada cuanto y cuantos dias. */
+function filaDeIndicacion(item = {}, clave = "") {
+  const nombre = nombreConDosis(item);
+  return `<div class="rx-ind-fila" data-k="${escapeHtml(clave)}"${nombre ? "" : " hidden"}>
+    <span class="rx-ind-nombre">${escapeHtml(nombre)}</span>
+    <input data-rx="toma" value="${escapeHtml(item.toma || "")}" maxlength="30" placeholder="Ej: 1 tableta" aria-label="Cuánto tomar cada vez" autocomplete="off" />
+    ${camposDeComoTomarlo(item)}
+  </div>`;
+}
+
+/* Un dato de un medicamento: esta en su fila o en su linea de indicaciones. */
+function campoDeLaFila(form, fila, clave) {
+  const propio = fila.querySelector(`[data-rx="${clave}"]`);
+  const deLaIndicacion = propio || !fila.dataset.k ? null
+    : [...form.querySelectorAll(".rx-ind-fila")].find((linea) => linea.dataset.k === fila.dataset.k)?.querySelector(`[data-rx="${clave}"]`);
+  const valor = String((propio || deLaIndicacion)?.value || "").trim();
+  return valor === "__otra" ? "" : valor;
+}
+
+/* Las lineas de indicaciones siguen a los medicamentos de arriba: una por
+   cada uno, en su mismo orden, con el nombre al dia. */
+function acomodarIndicaciones(form) {
+  const destino = form.querySelector(".rx-ind-filas");
+  if (!destino) return;
+  const lineasDeAntes = new Map([...destino.querySelectorAll(".rx-ind-fila")].map((linea) => [linea.dataset.k, linea]));
+  let conNombre = 0;
+  let anterior = null;
+  form.querySelectorAll(".rx-med-fila").forEach((fila) => {
+    if (!fila.dataset.k) fila.dataset.k = uid("rxf");
+    let linea = lineasDeAntes.get(fila.dataset.k);
+    if (!linea) {
+      destino.insertAdjacentHTML("beforeend", filaDeIndicacion({}, fila.dataset.k));
+      linea = destino.lastElementChild;
+    }
+    lineasDeAntes.delete(fila.dataset.k);
+    // solo se mueve la que esta fuera de sitio: mover la que tiene el cursor le quitaria el foco
+    const debeSeguirA = anterior ? anterior.nextElementSibling : destino.firstElementChild;
+    if (debeSeguirA !== linea) destino.insertBefore(linea, debeSeguirA);
+    anterior = linea;
+    const nombre = nombreConDosis({ medicamento: campoDeLaFila(form, fila, "medicamento"), dosis: campoDeLaFila(form, fila, "dosis") });
+    const etiqueta = linea.querySelector(".rx-ind-nombre");
+    if (etiqueta.textContent !== nombre) etiqueta.textContent = nombre;
+    linea.hidden = !nombre;
+    if (nombre) conNombre += 1;
+  });
+  lineasDeAntes.forEach((linea) => linea.remove());
+  const aviso = form.querySelector(".rx-ind-vacio");
+  if (aviso) aviso.hidden = conNombre > 0;
+  const cabecera = form.querySelector(".rx-ind-cabecera");
+  if (cabecera) cabecera.hidden = conNombre === 0;
+}
+
+/* Este modulo escucha por su cuenta lo que pasa en el formulario de dos
+   bloques, sin pedirle nada nuevo a app.js. */
+if (typeof document !== "undefined" && !document.rxDosBloquesEscucha) {
+  document.rxDosBloquesEscucha = true;
+  /* Se acomodan todos los formularios de dos bloques que haya (uno, o
+     ninguno): la × quita su fila antes de que el clic llegue aqui, y un
+     boton ya quitado no sabe de que formulario era. */
+  const alDia = () => {
+    if (!document.querySelector("form.rx-form.rx-dos")) return;
+    setTimeout(() => document.querySelectorAll("form.rx-form.rx-dos").forEach(acomodarIndicaciones), 0);
+  };
+  ["click", "input", "change", "keyup"].forEach((tipo) => document.addEventListener(tipo, alDia));
+  // Enter en una linea de indicaciones pasa a la siguiente; no guarda la receta
+  document.addEventListener("keydown", (event) => {
+    const campo = event.target?.closest?.(".rx-ind-fila input, .rx-ind-fila select");
+    if (!campo || event.key !== "Enter") return;
+    event.preventDefault();
+    let siguiente = campo.closest(".rx-ind-fila").nextElementSibling;
+    while (siguiente && siguiente.hidden) siguiente = siguiente.nextElementSibling;
+    (siguiente?.querySelector("input") || campo.closest("form")?.querySelector('[name="indicaciones"]'))?.focus();
+  });
+  // «Otra…» en la frecuencia de una linea de indicaciones: se escribe a mano
+  document.addEventListener("change", (event) => {
+    const lista = event.target?.closest?.('.rx-ind-fila select[data-rx="frecuencia"]');
+    if (!lista || lista.value !== "__otra") return;
+    const campo = document.createElement("input");
+    campo.dataset.rx = "frecuencia";
+    campo.maxLength = 30;
+    campo.placeholder = "Frecuencia";
+    campo.setAttribute("aria-label", "Frecuencia");
+    campo.title = "Escribe la frecuencia. Si la dejas vacía, vuelve la lista.";
+    campo.addEventListener("blur", () => {
+      if (campo.value.trim()) return;
+      lista.value = "";
+      campo.replaceWith(lista);
+    });
+    lista.replaceWith(campo);
+    campo.focus();
+  });
+}
+
 /* Lo escrito en las filas, como lineas de texto: la hoja impresa y las
    recetas guardadas antes siguen leyendo el mismo campo. */
 function medicamentosDeLasFilas(form) {
   return [...form.querySelectorAll(".rx-med-fila")].map((fila) => {
-    const campo = (clave) => String(fila.querySelector(`[data-rx="${clave}"]`)?.value || "").trim();
+    const campo = (clave) => campoDeLaFila(form, fila, clave);
     const nombre = campo("medicamento");
     if (!nombre) return "";
     const cantidad = campo("cantidad");
@@ -196,6 +311,8 @@ function medicamentosDeLasFilas(form) {
     const partes = [[nombre, campo("dosis")].filter(Boolean).join(" ")];
     if (presentacion) partes.push(presentacion);
     if (cantidad) partes.push(`${cantidad} ${Number(cantidad) === 1 ? "unidad" : "unidades"}`);
+    const toma = campo("toma");
+    if (toma) partes.push(toma);
     const via = campo("via");
     if (via) partes.push(`vía ${via.toLowerCase()}`);
     const frecuencia = campo("frecuencia");
@@ -210,8 +327,10 @@ function medicamentosDeLasFilas(form) {
    con columnas (formato de la foto del 2026-10-29). */
 function itemsDeLasFilas(form) {
   return [...form.querySelectorAll(".rx-med-fila")].map((fila) => {
-    const campo = (clave) => String(fila.querySelector(`[data-rx="${clave}"]`)?.value || "").trim();
+    const campo = (clave) => campoDeLaFila(form, fila, clave);
     const item = { medicamento: campo("medicamento"), dosis: campo("dosis"), presentacion: campo("presentacion"), cantidad: campo("cantidad"), via: campo("via"), frecuencia: campo("frecuencia"), dias: campo("dias") };
+    const toma = campo("toma");
+    if (toma) item.toma = toma;
     return item.medicamento ? item : null;
   }).filter(Boolean);
 }
@@ -287,10 +406,17 @@ function recetaEnEdicionDe(patient) {
 /* Las filas de medicamentos de una receta guardada: por partes si las tiene,
    y si es de antes de las filas, cada linea de texto como nombre. */
 function filasDeLaReceta(receta) {
-  const items = Array.isArray(receta.items) ? receta.items.filter((item) => item?.medicamento) : [];
-  if (items.length) return items.map((item) => filaDeMedicamento(item)).join("");
-  const nombres = lineas(receta.medicamentos);
-  return (nombres.length ? nombres : [""]).map((nombre) => filaDeMedicamento({ medicamento: nombre })).join("");
+  let items = Array.isArray(receta?.items) ? receta.items.filter((item) => item?.medicamento) : [];
+  if (!items.length) {
+    const nombres = lineas(receta?.medicamentos);
+    items = (nombres.length ? nombres : [""]).map((nombre) => ({ medicamento: nombre }));
+  }
+  const conClave = items.map((item) => [item, uid("rxf")]);
+  return {
+    medicamentos: conClave.map(([item, clave]) => filaDeMedicamento(item, clave)).join(""),
+    indicaciones: conClave.map(([item, clave]) => filaDeIndicacion(item, clave)).join(""),
+    hayNombres: items.some((item) => item.medicamento)
+  };
 }
 
 /* Guarda lo escrito en el formulario como una receta mas del paciente, o,
@@ -321,6 +447,10 @@ function guardarReceta(form) {
     items: itemsDeLasFilas(form),
     indicaciones: texto("indicaciones")
   };
+  /* Marca de la receta de dos bloques: la hoja impresa arma sola la linea de
+     cada medicamento en Indicaciones. Las recetas de antes no la llevan y
+     salen como siempre, para no repetir lo que el doctor ya habia escrito. */
+  if (form.classList.contains("rx-dos")) escrito.dosBloques = true;
   const anterior = form.dataset.editando ? recetasDelPaciente(patient).find((item) => item.id === form.dataset.editando) : null;
   if (anterior) {
     // misma receta, mismo folio y mismo doctor que la firmo; solo cambia lo escrito
@@ -367,9 +497,11 @@ function hojaDeRecetas(patientId) {
 
   // la receta que se esta corrigiendo, si hay una: el formulario sale con lo suyo
   const editando = sePuedeEscribir ? recetaEnEdicionDe(patient) : null;
+  const enDos = recetaEnDosBloques();
+  const filas = filasDeLaReceta(editando || {});
 
   const formulario = sePuedeEscribir
-    ? `<form class="rx-form" data-paciente="${patient.id}"${editando ? ` data-editando="${escapeHtml(editando.id)}"` : ""} autocomplete="off">
+    ? `<form class="rx-form${enDos ? " rx-dos" : ""}" data-paciente="${patient.id}"${editando ? ` data-editando="${escapeHtml(editando.id)}"` : ""} autocomplete="off">
         <h4 class="rx-subtitulo">${editando ? `Corrigiendo la receta ${escapeHtml(numeroDeReceta(editando.numero))}` : "Nueva receta"}</h4>
         <!-- el doctor no se elige: firma quien esta usando el sistema si atiende, y si no, el doctor del paciente (pedido 2026-10-29) -->
         <div class="rx-campos rx-cabecera">
@@ -388,11 +520,21 @@ function hojaDeRecetas(patientId) {
           <div class="rx-meds">
             <span class="rx-meds-titulo">Medicamentos <small>escribe el nombre, a la derecha la dosis, la presentación y la cantidad, y con Enter o con + pasas a la siguiente línea</small></span>
             <div class="rx-med-cuadro">
-              <div class="rx-med-cabecera"><span>Medicamento</span><span>Dosis</span><span>Presentación</span><span>Cant.</span><span>Vía</span><span>Frecuencia</span><span>Días</span><span></span><span></span></div>
-              <div class="rx-med-filas">${editando ? filasDeLaReceta(editando) : filaDeMedicamento()}</div>
+              <div class="rx-med-cabecera${enDos ? " rx-med-corta" : ""}"><span>Medicamento</span><span>Dosis</span><span>Presentación</span><span>Cant.</span>${enDos ? "" : "<span>Vía</span><span>Frecuencia</span><span>Días</span>"}<span></span><span></span></div>
+              <div class="rx-med-filas">${filas.medicamentos}</div>
             </div>
           </div>
-          <label>Indicaciones <small>cómo tomar cada uno y las recomendaciones</small><textarea name="indicaciones" rows="4" maxlength="1500" placeholder="- Amoxicilina: 1 tableta vía oral cada 8 horas por 4 días&#10;- Ibuprofeno: 1 tableta cada 8 horas por 3 días, después de los alimentos&#10;- No mezclar con alcohol">${escapeHtml(editando?.indicaciones || "")}</textarea></label>
+          ${enDos
+            ? `<div class="rx-meds rx-ind">
+            <span class="rx-meds-titulo">Indicaciones <small>cada medicamento de arriba sale aquí: pon cuánto tomar cada vez, la vía, la frecuencia y los días; debajo puedes escribir lo que quieras</small></span>
+            <div class="rx-med-cuadro">
+              <div class="rx-ind-cabecera"${filas.hayNombres ? "" : " hidden"}><span>Medicamento</span><span>Toma</span><span>Vía</span><span>Frecuencia</span><span>Días</span></div>
+              <div class="rx-ind-filas">${filas.indicaciones}</div>
+              <p class="rx-ind-vacio"${filas.hayNombres ? " hidden" : ""}>Escribe arriba un medicamento y aquí sale su línea.</p>
+              <textarea name="indicaciones" rows="3" maxlength="1500" aria-label="Otras indicaciones" placeholder="- Tomar después de los alimentos&#10;- No mezclar con alcohol">${escapeHtml(editando?.indicaciones || "")}</textarea>
+            </div>
+          </div>`
+            : `<label>Indicaciones <small>cómo tomar cada uno y las recomendaciones</small><textarea name="indicaciones" rows="4" maxlength="1500" placeholder="- Amoxicilina: 1 tableta vía oral cada 8 horas por 4 días&#10;- Ibuprofeno: 1 tableta cada 8 horas por 3 días, después de los alimentos&#10;- No mezclar con alcohol">${escapeHtml(editando?.indicaciones || "")}</textarea></label>`}
         </div>
         <p class="fd-acciones rx-botones">
           ${editando ? `<button class="ghost" type="button" data-rx-cancelar>Cancelar</button>` : ""}
@@ -452,6 +594,16 @@ function tablaDeMedicamentos(receta) {
     return `<div class="rx-bloque-titulo"><h4><span class="rx-simbolo">Rp.</span> Medicamentos</h4></div>${listaImpresa(receta.medicamentos, "rx-medicamentos")}`;
   }
   const celda = (valor) => `<td>${escapeHtml(valor || "—")}</td>`;
+  // receta de dos bloques: la tabla solo dice que se receta y cuanto
+  if (receta.dosBloques) {
+    return `<table class="rx-tabla-meds">
+    <thead><tr><th>Medicamento</th><th>Dosis</th><th>Presentación</th><th>Cant.</th></tr></thead>
+    <tbody>${items.map((item) => `<tr>
+      <td class="rx-med-nombre">${escapeHtml(item.medicamento)}</td>
+      ${celda(item.dosis)}${celda(item.presentacion)}${celda(item.cantidad)}
+    </tr>`).join("")}</tbody>
+  </table>`;
+  }
   return `<table class="rx-tabla-meds">
     <thead><tr><th>Medicamento</th><th>Presentación</th><th>Dosis</th><th>Vía</th><th>Frecuencia</th><th>Días</th><th>Cant.</th></tr></thead>
     <tbody>${items.map((item) => `<tr>
@@ -459,6 +611,24 @@ function tablaDeMedicamentos(receta) {
       ${celda(item.presentacion)}${celda(item.dosis)}${celda(item.via)}${celda(item.frecuencia)}${celda(item.dias)}${celda(item.cantidad)}
     </tr>`).join("")}</tbody>
   </table>`;
+}
+
+/* En la receta de dos bloques, Indicaciones empieza con una linea por
+   medicamento («Amoxicilina 500 mg: 1 capsula, via oral, cada 8 horas, por
+   7 dias») y sigue con lo que el doctor escribio. */
+function indicacionesImpresas(receta) {
+  const propias = lineas(receta.indicaciones);
+  if (!receta.dosBloques) return propias;
+  const items = Array.isArray(receta.items) ? receta.items.filter((item) => item?.medicamento) : [];
+  const deLosMedicamentos = items.map((item) => {
+    const partes = [];
+    if (item.toma) partes.push(item.toma);
+    if (item.via) partes.push(`vía ${item.via.toLowerCase()}`);
+    if (item.frecuencia) partes.push(item.frecuencia.charAt(0).toLowerCase() + item.frecuencia.slice(1));
+    if (item.dias) partes.push(`por ${item.dias} ${Number(item.dias) === 1 ? "día" : "días"}`);
+    return partes.length ? `${nombreConDosis(item)}: ${partes.join(", ")}` : "";
+  }).filter(Boolean);
+  return [...deLosMedicamentos, ...propias];
 }
 
 function recetaImpresa(patient, receta) {
@@ -508,9 +678,9 @@ function recetaImpresa(patient, receta) {
     <section class="rx-bloque rx-rp">
       ${tablaDeMedicamentos(receta)}
     </section>
-    ${lineas(receta.indicaciones).length ? `<section class="rx-bloque">
+    ${indicacionesImpresas(receta).length ? `<section class="rx-bloque">
       <div class="rx-bloque-titulo"><h4>Indicaciones</h4></div>
-      ${listaImpresa(receta.indicaciones)}
+      ${listaImpresa(indicacionesImpresas(receta).join("\n"))}
     </section>` : ""}
     <footer class="rx-pie">
       <div class="rx-firma">

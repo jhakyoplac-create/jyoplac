@@ -8276,6 +8276,100 @@ dialog.ui-dialogo {
     grid-column: 1 / -1;
   }
 }
+/* Receta en dos bloques (2026-12-02, igual que en EmpresaFacil): arriba solo
+   medicamento, dosis, presentacion y cantidad; abajo, en Indicaciones, una
+   linea por medicamento con la toma, la via, la frecuencia y los dias, y
+   debajo el texto libre. */
+.rx-med-cabecera.rx-med-corta,
+.rx-med-fila.rx-med-corta {
+  grid-template-columns: minmax(0, 2.2fr) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 0.7fr) 24px 24px;
+}
+.rx-ind .rx-med-cuadro {
+  min-height: 0;
+  padding-bottom: 8px;
+}
+.rx-ind-cabecera,
+.rx-ind-fila {
+  display: grid;
+  grid-template-columns: minmax(0, 1.9fr) minmax(0, 1.1fr) minmax(0, 0.9fr) minmax(0, 1.2fr) minmax(0, 0.6fr);
+  gap: 6px;
+  align-items: center;
+}
+.rx-ind-cabecera[hidden],
+.rx-ind-fila[hidden],
+.rx-ind-vacio[hidden] {
+  display: none;
+}
+.rx-ind-cabecera {
+  padding: 2px 0 3px;
+  border-bottom: 1px solid #e1e7ea;
+}
+.rx-ind-cabecera span {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+  color: #8a949b;
+  padding: 0 2px;
+}
+.rx-ind-fila {
+  border-bottom: 1px dashed #e6ebee;
+}
+.rx-ind-nombre {
+  min-width: 0;
+  padding: 6px 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #1d2327;
+  overflow-wrap: anywhere;
+}
+.rx-ind-fila input,
+.rx-ind-fila select {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  font: inherit;
+  font-size: 13px;
+  color: #1d2327;
+  padding: 6px 4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+}
+.rx-ind-fila select[data-rx="frecuencia"]:has(option[value=""]:checked) {
+  color: #8a949b;
+}
+.rx-ind-fila input:focus,
+.rx-ind-fila select:focus {
+  outline: none;
+  background: #f1f7f8;
+}
+.rx-ind-vacio {
+  margin: 6px 2px 0;
+  font-size: 12px;
+  font-weight: 400;
+  color: #8a949b;
+}
+.rx-cajas.rx-cajas-largas .rx-ind textarea {
+  min-height: 62px;
+  margin-top: 8px;
+}
+@media screen and (max-width: 640px) {
+  .rx-med-fila.rx-med-corta {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .rx-ind-cabecera {
+    display: none;
+  }
+  .rx-ind-fila {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    padding: 4px 0;
+  }
+  .rx-ind-nombre {
+    grid-column: 1 / -1;
+    padding-bottom: 0;
+  }
+}
 .rx-botones {
   margin-top: 4px;
   gap: 8px;
