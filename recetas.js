@@ -335,6 +335,70 @@ function itemsDeLasFilas(form) {
   }).filter(Boolean);
 }
 
+/* Lo que se va escribiendo en la receta se recuerda mientras no se guarde.
+   La pantalla del historial se vuelve a dibujar sola cada vez que otro equipo
+   del consultorio registra algo (llega de la nube) y cada media hora, y el
+   formulario salia otra vez en blanco: el doctor perdia la receta a medio
+   escribir (lo reporto el usuario el 2026-12-02, en Aurea). Ahora el
+   formulario se vuelve a dibujar con lo que ya tenia escrito, y el cursor
+   vuelve al campo donde estaba. Se olvida al guardar o al cancelar. */
+let borradorDeReceta = null;
+
+function recordarBorrador(form) {
+  const valor = (nombre) => String(form.elements[nombre]?.value || "");
+  borradorDeReceta = {
+    patientId: form.dataset.paciente || "",
+    editando: form.dataset.editando || "",
+    datos: { date: valor("fecha"), peso: valor("peso"), diagnostico: valor("diagnostico"), cie10: valor("cie10"), indicaciones: valor("indicaciones"), items: itemsDeLasFilas(form) }
+  };
+}
+
+function olvidarBorrador() {
+  borradorDeReceta = null;
+}
+
+function borradorPara(patient, editando) {
+  const borrador = borradorDeReceta;
+  return borrador && borrador.patientId === String(patient.id) && borrador.editando === (editando?.id || "") ? borrador.datos : null;
+}
+
+if (typeof document !== "undefined" && !document.rxBorradorEscucha) {
+  document.rxBorradorEscucha = true;
+  ["input", "change", "click", "keyup"].forEach((tipo) => document.addEventListener(tipo, (event) => {
+    const objetivo = event.target;
+    setTimeout(() => {
+      const form = document.querySelector("form.rx-form");
+      // un boton que ya no esta (la × de una fila) tambien cambio el formulario
+      if (form && (form.contains(objetivo) || objetivo?.isConnected === false)) recordarBorrador(form);
+    }, 0);
+  }));
+}
+
+/* Donde estaba el cursor antes de volver a dibujar, para devolverlo ahi. */
+function devolverElCursor() {
+  if (typeof document === "undefined") return;
+  const activo = document.activeElement;
+  if (!activo?.closest?.("form.rx-form")) return;
+  const fila = activo.closest(".rx-med-fila, .rx-ind-fila");
+  const marca = {
+    nombre: activo.name || "",
+    rx: activo.dataset?.rx || "",
+    clase: fila ? (fila.classList.contains("rx-ind-fila") ? ".rx-ind-fila" : ".rx-med-fila") : "",
+    indice: fila ? [...fila.parentElement.children].indexOf(fila) : -1
+  };
+  try { marca.inicio = activo.selectionStart; marca.fin = activo.selectionEnd; } catch { /* un campo sin cursor */ }
+  setTimeout(() => {
+    const form = document.querySelector("form.rx-form");
+    if (!form || activo.isConnected) return;
+    const destino = marca.clase
+      ? form.querySelectorAll(marca.clase)[marca.indice]?.querySelector(`[data-rx="${marca.rx}"]`)
+      : (marca.nombre ? form.elements[marca.nombre] : null);
+    if (!destino || !destino.focus) return;
+    destino.focus({ preventScroll: true });
+    try { if (typeof marca.inicio === "number") destino.setSelectionRange(marca.inicio, marca.fin); } catch { /* no admite cursor */ }
+  }, 0);
+}
+
 const numeroDeReceta = (numero) => `REC-${String(numero || 0).padStart(4, "0")}`;
 
 function recetasDelPaciente(patient) {
@@ -390,10 +454,12 @@ function empezarAEditarReceta(patientId, recetaId) {
   const receta = recetasDelPaciente(patient).find((item) => item.id === recetaId);
   if (!receta || !canManageClinical()) return false;
   recetaEnEdicion = { patientId, recetaId };
+  olvidarBorrador();
   return true;
 }
 
 function dejarDeEditarReceta() {
+  olvidarBorrador();
   recetaEnEdicion = null;
 }
 
@@ -458,6 +524,7 @@ function guardarReceta(form) {
     patient.recetas = recetasDelPaciente(patient).map((item) => (item.id === anterior.id ? corregida : item));
     guardarEnElPaciente(patient);
     dejarDeEditarReceta();
+    olvidarBorrador();
     return corregida;
   }
   const receta = {
@@ -469,6 +536,7 @@ function guardarReceta(form) {
   };
   patient.recetas = [...recetasDelPaciente(patient), receta];
   guardarEnElPaciente(patient);
+  olvidarBorrador();
   return receta;
 }
 
@@ -498,22 +566,25 @@ function hojaDeRecetas(patientId) {
   // la receta que se esta corrigiendo, si hay una: el formulario sale con lo suyo
   const editando = sePuedeEscribir ? recetaEnEdicionDe(patient) : null;
   const enDos = recetaEnDosBloques();
-  const filas = filasDeLaReceta(editando || {});
+  // lo que ya estaba escrito y sin guardar le gana a la receta guardada y al formulario en blanco
+  const previo = sePuedeEscribir ? (borradorPara(patient, editando) || editando) : null;
+  const filas = filasDeLaReceta(previo || {});
+  if (sePuedeEscribir) devolverElCursor();
 
   const formulario = sePuedeEscribir
     ? `<form class="rx-form${enDos ? " rx-dos" : ""}" data-paciente="${patient.id}"${editando ? ` data-editando="${escapeHtml(editando.id)}"` : ""} autocomplete="off">
         <h4 class="rx-subtitulo">${editando ? `Corrigiendo la receta ${escapeHtml(numeroDeReceta(editando.numero))}` : "Nueva receta"}</h4>
         <!-- el doctor no se elige: firma quien esta usando el sistema si atiende, y si no, el doctor del paciente (pedido 2026-10-29) -->
         <div class="rx-campos rx-cabecera">
-          <label>Fecha<input type="date" name="fecha" value="${escapeHtml(editando?.date || todayISO())}" required /></label>
-          <label>Peso (kg)<input name="peso" inputmode="decimal" placeholder="Ej: 60" value="${escapeHtml(editando?.peso || "")}" /></label>
+          <label>Fecha<input type="date" name="fecha" value="${escapeHtml(previo?.date || todayISO())}" required /></label>
+          <label>Peso (kg)<input name="peso" inputmode="decimal" placeholder="Ej: 60" value="${escapeHtml(previo?.peso || "")}" /></label>
         </div>
-        <label class="rx-caja-ancha">Diagnóstico (procedimiento actual) <small>una línea por diagnóstico</small><textarea name="diagnostico" rows="3" maxlength="600" placeholder="- Pulpitis en pieza 3.6&#10;- Caries de dentina en pieza 1.6" required>${escapeHtml(editando?.diagnostico || "")}</textarea></label>
+        <label class="rx-caja-ancha">Diagnóstico (procedimiento actual) <small>una línea por diagnóstico</small><textarea name="diagnostico" rows="3" maxlength="600" placeholder="- Pulpitis en pieza 3.6&#10;- Caries de dentina en pieza 1.6" required>${escapeHtml(previo?.diagnostico || "")}</textarea></label>
         <!-- Tratamiento no va en el formulario (el usuario quiso dejarlo como estaba, 2026-10-29); en la hoja impresa el Tx. sale con un guion -->
         <!-- el CIE-10 se busca por nombre y el codigo elegido pasa al campo de la derecha (pedido 2026-10-29) -->
         <div class="rx-campos rx-cie">
           <label class="rx-buscador">Diagnóstico CIE-10 <small>escribe el nombre y elige de la lista</small><input name="cieBusqueda" maxlength="60" placeholder="Ej: caries, pulpitis, gingivitis" autocomplete="off" /><div class="rx-sugerencias" hidden></div></label>
-          <label>Código CIE-10 <small>se llena al elegir; admite varios</small><input name="cie10" maxlength="60" placeholder="K02.1" value="${escapeHtml(editando?.cie10 || "")}" /></label>
+          <label>Código CIE-10 <small>se llena al elegir; admite varios</small><input name="cie10" maxlength="60" placeholder="K02.1" value="${escapeHtml(previo?.cie10 || "")}" /></label>
         </div>
         <!-- medicamentos y receta, cada uno en un rectangulo a todo el ancho, uno debajo del otro (pedido 2026-10-29) -->
         <div class="rx-cajas rx-cajas-largas">
@@ -531,10 +602,10 @@ function hojaDeRecetas(patientId) {
               <div class="rx-ind-cabecera"${filas.hayNombres ? "" : " hidden"}><span>Medicamento</span><span>Toma</span><span>Vía</span><span>Frecuencia</span><span>Días</span></div>
               <div class="rx-ind-filas">${filas.indicaciones}</div>
               <p class="rx-ind-vacio"${filas.hayNombres ? " hidden" : ""}>Escribe arriba un medicamento y aquí sale su línea.</p>
-              <textarea name="indicaciones" rows="3" maxlength="1500" aria-label="Otras indicaciones" placeholder="- Tomar después de los alimentos&#10;- No mezclar con alcohol">${escapeHtml(editando?.indicaciones || "")}</textarea>
+              <textarea name="indicaciones" rows="3" maxlength="1500" aria-label="Otras indicaciones" placeholder="- Tomar después de los alimentos&#10;- No mezclar con alcohol">${escapeHtml(previo?.indicaciones || "")}</textarea>
             </div>
           </div>`
-            : `<label>Indicaciones <small>cómo tomar cada uno y las recomendaciones</small><textarea name="indicaciones" rows="4" maxlength="1500" placeholder="- Amoxicilina: 1 tableta vía oral cada 8 horas por 4 días&#10;- Ibuprofeno: 1 tableta cada 8 horas por 3 días, después de los alimentos&#10;- No mezclar con alcohol">${escapeHtml(editando?.indicaciones || "")}</textarea></label>`}
+            : `<label>Indicaciones <small>cómo tomar cada uno y las recomendaciones</small><textarea name="indicaciones" rows="4" maxlength="1500" placeholder="- Amoxicilina: 1 tableta vía oral cada 8 horas por 4 días&#10;- Ibuprofeno: 1 tableta cada 8 horas por 3 días, después de los alimentos&#10;- No mezclar con alcohol">${escapeHtml(previo?.indicaciones || "")}</textarea></label>`}
         </div>
         <p class="fd-acciones rx-botones">
           ${editando ? `<button class="ghost" type="button" data-rx-cancelar>Cancelar</button>` : ""}
