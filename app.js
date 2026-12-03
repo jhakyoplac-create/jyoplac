@@ -10215,7 +10215,42 @@ function renderConfig() {
   renderUsers();
 }
 
+/* «Pasar pacientes a otro doctor». Lo que cada doctor tiene a su nombre lo
+   cuenta el servidor, porque el navegador solo carga las citas de unos dias.
+   En «De» sale tambien quien ya no tiene usuario activo -primero, que es de
+   quien casi siempre se quiere pasar-; en «A», los doctores activos. */
+let asignacionesDeDoctores = null;
+function pintarPasarPacientes() {
+  const de = $("#pasarPacientesDe");
+  const a = $("#pasarPacientesA");
+  if (!de || !a) return;
+  const elegidoDe = de.value;
+  const elegidoA = a.value;
+  const doctores = state.config.doctors || [];
+  const activos = new Set(doctores);
+  const plural = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
+  const filas = [...(asignacionesDeDoctores || [])]
+    .sort((x, y) => (activos.has(x.doctor) ? 1 : 0) - (activos.has(y.doctor) ? 1 : 0) || x.doctor.localeCompare(y.doctor, "es"));
+  de.innerHTML = filas
+    .map((fila) => `<option value="${escapeHtml(fila.doctor)}">${escapeHtml(fila.doctor)} — ${plural(fila.pacientes, "paciente", "pacientes")}, ${plural(fila.citas, "cita pendiente", "citas pendientes")}</option>`)
+    .join("") || `<option value="">${asignacionesDeDoctores ? "No hay pacientes con doctor asignado" : "Cargando…"}</option>`;
+  a.innerHTML = doctores.map((doctor) => `<option value="${escapeHtml(doctor)}">${escapeHtml(doctor)}</option>`).join("");
+  if (elegidoDe && filas.some((fila) => fila.doctor === elegidoDe)) de.value = elegidoDe;
+  if (elegidoA && doctores.includes(elegidoA)) a.value = elegidoA;
+}
+async function cargarAsignacionesDeDoctores() {
+  if (!API_ENABLED || !apiToken || !puedeAdministrarUsuarios()) return;
+  try {
+    const resultado = await apiFetch("/api/doctor-assignments");
+    asignacionesDeDoctores = Array.isArray(resultado.assignments) ? resultado.assignments : [];
+  } catch {
+    asignacionesDeDoctores = asignacionesDeDoctores || [];
+  }
+  pintarPasarPacientes();
+}
+
 function renderUsers() {
+  pintarPasarPacientes();
   const table = $("#usersTable");
   if (!table) return;
   // el dueno ve las cuentas de administrador, pero no las toca
@@ -14230,6 +14265,50 @@ function bindEvents() {
   $("#quitarFondoSelloBtn")?.addEventListener("click", quitarFondoAlSelloGuardado);
   $("#clearUserSealBtn")?.addEventListener("click", () => {
     mostrarSelloDelUsuario("");
+  });
+
+  /* Pasar pacientes a otro doctor (2026-12-02): cambia el doctor asignado y
+     las citas pendientes; lo ya atendido, cobrado o firmado no se toca. */
+  $("#pasarPacientesCaja")?.addEventListener("toggle", (event) => {
+    if (event.currentTarget.open) cargarAsignacionesDeDoctores();
+  });
+  $("#pasarPacientesBtn")?.addEventListener("click", async () => {
+    if (!puedeAdministrarUsuarios()) {
+      uiAlert("Solo quien administra los usuarios puede pasar pacientes a otro doctor.");
+      return;
+    }
+    const de = String($("#pasarPacientesDe")?.value || "").trim();
+    const a = String($("#pasarPacientesA")?.value || "").trim();
+    if (!de || !a) {
+      uiAlert("Elige de qué doctor salen los pacientes y a cuál pasan.");
+      return;
+    }
+    if (de === a) {
+      uiAlert("Elige dos doctores distintos.");
+      return;
+    }
+    const tiene = (asignacionesDeDoctores || []).find((fila) => fila.doctor === de) || { pacientes: 0, citas: 0 };
+    const plural = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
+    if (!(await uiConfirm(
+      `Se van a pasar ${plural(tiene.pacientes, "paciente", "pacientes")} y ${plural(tiene.citas, "cita pendiente", "citas pendientes")} de ${de} a ${a}.\n\n` +
+      `Lo que ${de} ya atendió, cobró o firmó se queda a su nombre.\n\n¿Pasarlos?`
+    ))) return;
+    let resultado;
+    try {
+      resultado = await apiFetch("/api/doctor-assignments", { method: "POST", body: JSON.stringify({ from: de, to: a }) });
+    } catch (error) {
+      uiAlert(error.message);
+      return;
+    }
+    asignacionesDeDoctores = Array.isArray(resultado.assignments) ? resultado.assignments : null;
+    // lo que este equipo tiene cargado, para no esperar a la siguiente recarga
+    state.patients.forEach((patient) => { if (String(patient.doctor || "").trim() === de) patient.doctor = a; });
+    const hoy = todayISO();
+    state.appointments.forEach((cita) => {
+      if (String(cita.doctor || "").trim() === de && String(cita.date || "") >= hoy && ["RESERVADA", "CONFIRMADA"].includes(String(cita.status || "").toUpperCase())) cita.doctor = a;
+    });
+    render();
+    uiAlert(`Listo: ${plural(resultado.pacientes, "paciente pasó", "pacientes pasaron")} a ${a}${resultado.citas ? `, con ${plural(resultado.citas, "cita pendiente", "citas pendientes")}` : ""}.`);
   });
 
   $("#usersTable").addEventListener("click", async (event) => {

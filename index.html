@@ -15,7 +15,7 @@
     <link rel="apple-touch-icon" href="assets/app-icon-cm-apple-180.png" />
     <link rel="icon" href="assets/favicon.ico" sizes="any" />
     <link rel="icon" href="assets/logo.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="styles.css?v=20261202-receta-dos-bloques" />
+    <link rel="stylesheet" href="styles.css?v=20261202-pasar-pacientes" />
     <link rel="stylesheet" href="odontograma.css?v=20261010-color-al-lado-del-tipo" />
   </head>
   <body class="locked">
@@ -1213,6 +1213,17 @@
                 <tbody id="usersTable"></tbody>
               </table>
             </div>
+            <!-- Cuando un doctor deja el consultorio: sus pacientes y sus citas
+                 pendientes pasan a otro. Lo ya atendido no se toca. -->
+            <details class="pasar-pacientes" id="pasarPacientesCaja">
+              <summary>Pasar pacientes a otro doctor</summary>
+              <p class="muted">Para cuando un doctor deja el consultorio. Cambia el doctor asignado de sus pacientes y el de sus citas pendientes. Lo ya atendido, cobrado o firmado se queda a su nombre.</p>
+              <div class="pasar-pacientes-fila">
+                <label>De<select id="pasarPacientesDe"></select></label>
+                <label>A<select id="pasarPacientesA"></select></label>
+                <button type="button" class="primary" id="pasarPacientesBtn">Pasar pacientes</button>
+              </div>
+            </details>
           </section>
         </div>
       </section>
@@ -1456,6 +1467,6 @@
     <script src="fotos.js?v=20261116-respaldo-y-pdf"></script>
     <script src="respaldo-drive.js?v=20261116-respaldo-y-pdf"></script>
     <script src="precios-odontograma.js?v=20261115-precios-elegir"></script>
-    <script src="app.js?v=20261202-receta-concentracion"></script>
+    <script src="app.js?v=20261202-pasar-pacientes"></script>
   </body>
 </html>

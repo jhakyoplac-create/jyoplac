@@ -1325,6 +1325,30 @@ def dias_de_control(tratamiento):
     return None
 
 
+def doctor_assignments():
+    """Que tiene cada doctor a su nombre: pacientes asignados y citas pendientes.
+
+    Sale todo nombre que figure como doctor, tenga o no usuario activo: el que
+    ya no trabaja aqui es justamente de quien se quieren pasar los pacientes."""
+    hoy = today_lima()
+    cuenta = {}
+    with db() as conn:
+        for fila in conn.execute(
+            "SELECT TRIM(doctor) AS doctor, COUNT(*) AS total FROM patients "
+            "WHERE id <> 'mostrador' AND status <> 'ELIMINADO' AND doctor IS NOT NULL AND TRIM(doctor) <> '' "
+            "GROUP BY TRIM(doctor)"
+        ).fetchall():
+            cuenta.setdefault(fila["doctor"], {"pacientes": 0, "citas": 0})["pacientes"] = int(fila["total"] or 0)
+        for fila in conn.execute(
+            "SELECT TRIM(doctor) AS doctor, COUNT(*) AS total FROM appointments "
+            "WHERE date >= ? AND status IN ('RESERVADA', 'CONFIRMADA') AND TRIM(doctor) <> '' "
+            "GROUP BY TRIM(doctor)",
+            (hoy,),
+        ).fetchall():
+            cuenta.setdefault(fila["doctor"], {"pacientes": 0, "citas": 0})["citas"] = int(fila["total"] or 0)
+    return [{"doctor": nombre, **tiene} for nombre, tiene in sorted(cuenta.items())]
+
+
 def list_deleted_patients():
     """Pacientes eliminados que tenian pagos: solo el nombre y el DNI.
 
@@ -1943,6 +1967,10 @@ class DentalHandler(SimpleHTTPRequestHandler):
             return send_json(self, {"inventoryMovements": list_table("inventory_movements", "date DESC, created_at DESC")})
         if parsed.path == "/api/cash-sessions":
             return send_json(self, {"cashSessions": list_table("cash_sessions", "date DESC")})
+        if parsed.path == "/api/doctor-assignments":
+            if not require_role(self, {"ADMIN", "DOCTOR"}):
+                return
+            return send_json(self, {"assignments": doctor_assignments()})
         if parsed.path == "/api/users":
             if not require_role(self, {"ADMIN", "DOCTOR"}):
                 return
@@ -2076,6 +2104,69 @@ class DentalHandler(SimpleHTTPRequestHandler):
             anotar(auth_user(self), "SALIDA", "Salio del sistema")
             sessions.pop(token, None)
             return send_json(self, {"ok": True})
+
+        if parsed.path == "/api/doctor-assignments":
+            # Pasar los pacientes de un doctor a otro (2026-12-02). Cuando un
+            # doctor deja el consultorio, sus pacientes seguian con el como
+            # doctor asignado y las citas nuevas salian a su nombre. Renombrar
+            # su usuario no cambia lo registrado, ni debe: lo que atendio, cobro
+            # y firmo es suyo. Aqui cambia solo lo que viene: el doctor asignado
+            # del paciente y las citas reservadas o confirmadas de hoy en adelante.
+            quien = require_role(self, {"ADMIN", "DOCTOR"})
+            if not quien:
+                return
+            data = read_json(self)
+            desde = str(data.get("from") or "").strip()
+            hacia = str(data.get("to") or "").strip()
+            if not desde or not hacia:
+                return send_json(self, {"error": "Elige de que doctor salen los pacientes y a cual pasan."}, 400)
+            if desde == hacia:
+                return send_json(self, {"error": "Elige dos doctores distintos."}, 400)
+            hoy = today_lima()
+            with db() as conn:
+                # Quien recibe tiene que ser un doctor del consultorio: de la
+                # lista de Configuracion o con usuario activo. Si la lista nunca
+                # se guardo (rige la de fabrica del navegador), no hay con que
+                # comparar y se acepta lo que el navegador ofrecio.
+                try:
+                    de_la_lista = json.loads(app_config().get("doctors") or "[]")
+                except (TypeError, ValueError):
+                    de_la_lista = []
+                de_la_lista = [str(nombre).strip() for nombre in de_la_lista if str(nombre).strip()] if isinstance(de_la_lista, list) else []
+                con_usuario = conn.execute(
+                    "SELECT id FROM users WHERE TRIM(name) = ? AND active = 1 "
+                    "AND role IN ('DOCTOR', 'DOCTOR_ATENCION', 'DOCTOR_TRABAJADOR')",
+                    (hacia,),
+                ).fetchone()
+                if de_la_lista and hacia not in de_la_lista and not con_usuario:
+                    return send_json(self, {"error": "El doctor que recibe a los pacientes tiene que estar en la lista de doctores del consultorio."}, 400)
+                pacientes = int(conn.execute(
+                    "SELECT COUNT(*) AS total FROM patients WHERE TRIM(doctor) = ? AND id <> 'mostrador' AND status <> 'ELIMINADO'",
+                    (desde,),
+                ).fetchone()["total"] or 0)
+                citas = int(conn.execute(
+                    "SELECT COUNT(*) AS total FROM appointments WHERE TRIM(doctor) = ? AND date >= ? "
+                    "AND status IN ('RESERVADA', 'CONFIRMADA')",
+                    (desde, hoy),
+                ).fetchone()["total"] or 0)
+                if not pacientes and not citas:
+                    return send_json(self, {"error": f"{desde} no tiene pacientes asignados ni citas pendientes."}, 400)
+                conn.execute(
+                    "UPDATE patients SET doctor = ? WHERE TRIM(doctor) = ? AND id <> 'mostrador' AND status <> 'ELIMINADO'",
+                    (hacia, desde),
+                )
+                conn.execute(
+                    "UPDATE appointments SET doctor = ? WHERE TRIM(doctor) = ? AND date >= ? "
+                    "AND status IN ('RESERVADA', 'CONFIRMADA')",
+                    (hacia, desde, hoy),
+                )
+            anotar(
+                quien,
+                "DOCTOR_REASIGNADO",
+                f"Paso {pacientes} paciente{'s' if pacientes != 1 else ''} y {citas} cita{'s' if citas != 1 else ''} "
+                f"pendiente{'s' if citas != 1 else ''} de {desde} a {hacia}",
+            )
+            return send_json(self, {"ok": True, "pacientes": pacientes, "citas": citas, "assignments": doctor_assignments()})
 
         if parsed.path == "/api/users":
             # el dueno tambien crea y maneja usuarios; las cuentas de

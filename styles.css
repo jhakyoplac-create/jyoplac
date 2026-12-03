@@ -8941,3 +8941,38 @@ dialog.ui-dialogo {
 .history-empty .muted {
   margin: 0;
 }
+
+/* Usuarios: pasar los pacientes de un doctor a otro */
+.pasar-pacientes {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--line, #e6e1d6);
+  border-radius: 12px;
+}
+
+.pasar-pacientes > summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.pasar-pacientes > p {
+  margin: 10px 0;
+}
+
+.pasar-pacientes-fila {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: end;
+}
+
+.pasar-pacientes-fila label,
+.pasar-pacientes-fila select {
+  min-width: 0;
+}
+
+@media (max-width: 760px) {
+  .pasar-pacientes-fila {
+    grid-template-columns: 1fr;
+  }
+}
