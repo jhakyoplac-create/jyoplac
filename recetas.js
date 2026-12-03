@@ -174,8 +174,8 @@ function filaDeMedicamento(item = {}, clave = uid("rxf")) {
   // la clave une cada medicamento con su linea de indicaciones
   return `<div class="rx-med-fila${enDos ? " rx-med-corta" : ""}" data-k="${escapeHtml(clave)}">
     <input data-rx="medicamento" value="${escapeHtml(item.medicamento || "")}" maxlength="80" placeholder="Medicamento" aria-label="Medicamento" autocomplete="off" />
-    <select data-rx="dosis" aria-label="Dosis">
-      <option value="">Dosis</option>
+    <select data-rx="dosis" aria-label="${enDos ? "Concentración" : "Dosis"}">
+      <option value="">${enDos ? "Concentración" : "Dosis"}</option>
       ${DOSIS_COMUNES.map((valor) => `<option value="${escapeHtml(valor)}"${valor === item.dosis ? " selected" : ""}>${escapeHtml(valor)}</option>`).join("")}
       ${item.dosis && !DOSIS_COMUNES.includes(item.dosis) ? `<option value="${escapeHtml(item.dosis)}" selected>${escapeHtml(item.dosis)}</option>` : ""}
       <option value="__otra">Otra…</option>
@@ -203,15 +203,18 @@ function camposDeComoTomarlo(item = {}) {
     <input data-rx="dias" value="${escapeHtml(item.dias || "")}" maxlength="3" inputmode="numeric" placeholder="Días" aria-label="Duración en días" />`;
 }
 
-const nombreConDosis = (item = {}) => [item.medicamento, item.dosis].map((parte) => String(parte || "").trim()).filter(Boolean).join(" ");
+/* En Indicaciones va solo el nombre del medicamento: la concentracion (500 mg)
+   ya esta arriba, en Medicamentos, y repetirla ahi estorbaba (lo pidio el
+   doctor por nota de voz el 2026-12-02). */
+const nombreEnIndicaciones = (item = {}) => String(item.medicamento || "").trim();
 
 /* La linea de indicaciones de un medicamento: el nombre se pone solo y el
    doctor dice cuanto tomar cada vez, por donde, cada cuanto y cuantos dias. */
 function filaDeIndicacion(item = {}, clave = "") {
-  const nombre = nombreConDosis(item);
+  const nombre = nombreEnIndicaciones(item);
   return `<div class="rx-ind-fila" data-k="${escapeHtml(clave)}"${nombre ? "" : " hidden"}>
     <span class="rx-ind-nombre">${escapeHtml(nombre)}</span>
-    <input data-rx="toma" value="${escapeHtml(item.toma || "")}" maxlength="30" placeholder="Ej: 1 tableta" aria-label="Cuánto tomar cada vez" autocomplete="off" />
+    <input data-rx="toma" value="${escapeHtml(item.toma || "")}" maxlength="30" placeholder="Ej: 1 tableta" aria-label="Dosis: cuánto tomar cada vez" autocomplete="off" />
     ${camposDeComoTomarlo(item)}
   </div>`;
 }
@@ -245,7 +248,7 @@ function acomodarIndicaciones(form) {
     const debeSeguirA = anterior ? anterior.nextElementSibling : destino.firstElementChild;
     if (debeSeguirA !== linea) destino.insertBefore(linea, debeSeguirA);
     anterior = linea;
-    const nombre = nombreConDosis({ medicamento: campoDeLaFila(form, fila, "medicamento"), dosis: campoDeLaFila(form, fila, "dosis") });
+    const nombre = nombreEnIndicaciones({ medicamento: campoDeLaFila(form, fila, "medicamento") });
     const etiqueta = linea.querySelector(".rx-ind-nombre");
     if (etiqueta.textContent !== nombre) etiqueta.textContent = nombre;
     linea.hidden = !nombre;
@@ -589,17 +592,17 @@ function hojaDeRecetas(patientId) {
         <!-- medicamentos y receta, cada uno en un rectangulo a todo el ancho, uno debajo del otro (pedido 2026-10-29) -->
         <div class="rx-cajas rx-cajas-largas">
           <div class="rx-meds">
-            <span class="rx-meds-titulo">Medicamentos <small>escribe el nombre, a la derecha la dosis, la presentación y la cantidad, y con Enter o con + pasas a la siguiente línea</small></span>
+            <span class="rx-meds-titulo">Medicamentos <small>escribe el nombre, a la derecha la ${enDos ? "concentración" : "dosis"}, la presentación y la cantidad, y con Enter o con + pasas a la siguiente línea</small></span>
             <div class="rx-med-cuadro">
-              <div class="rx-med-cabecera${enDos ? " rx-med-corta" : ""}"><span>Medicamento</span><span>Dosis</span><span>Presentación</span><span>Cant.</span>${enDos ? "" : "<span>Vía</span><span>Frecuencia</span><span>Días</span>"}<span></span><span></span></div>
+              <div class="rx-med-cabecera${enDos ? " rx-med-corta" : ""}"><span>Medicamento</span><span>${enDos ? "Concentración" : "Dosis"}</span><span>Presentación</span><span>Cant.</span>${enDos ? "" : "<span>Vía</span><span>Frecuencia</span><span>Días</span>"}<span></span><span></span></div>
               <div class="rx-med-filas">${filas.medicamentos}</div>
             </div>
           </div>
           ${enDos
             ? `<div class="rx-meds rx-ind">
-            <span class="rx-meds-titulo">Indicaciones <small>cada medicamento de arriba sale aquí: pon cuánto tomar cada vez, la vía, la frecuencia y los días; debajo puedes escribir lo que quieras</small></span>
+            <span class="rx-meds-titulo">Indicaciones <small>cada medicamento de arriba sale aquí: pon la dosis (cuánto tomar cada vez), la vía, la frecuencia y los días; debajo puedes escribir lo que quieras</small></span>
             <div class="rx-med-cuadro">
-              <div class="rx-ind-cabecera"${filas.hayNombres ? "" : " hidden"}><span>Medicamento</span><span>Toma</span><span>Vía</span><span>Frecuencia</span><span>Días</span></div>
+              <div class="rx-ind-cabecera"${filas.hayNombres ? "" : " hidden"}><span>Medicamento</span><span>Dosis</span><span>Vía</span><span>Frecuencia</span><span>Días</span></div>
               <div class="rx-ind-filas">${filas.indicaciones}</div>
               <p class="rx-ind-vacio"${filas.hayNombres ? " hidden" : ""}>Escribe arriba un medicamento y aquí sale su línea.</p>
               <textarea name="indicaciones" rows="3" maxlength="1500" aria-label="Otras indicaciones" placeholder="- Tomar después de los alimentos&#10;- No mezclar con alcohol">${escapeHtml(previo?.indicaciones || "")}</textarea>
@@ -668,7 +671,7 @@ function tablaDeMedicamentos(receta) {
   // receta de dos bloques: la tabla solo dice que se receta y cuanto
   if (receta.dosBloques) {
     return `<table class="rx-tabla-meds">
-    <thead><tr><th>Medicamento</th><th>Dosis</th><th>Presentación</th><th>Cant.</th></tr></thead>
+    <thead><tr><th>Medicamento</th><th>Concentración</th><th>Presentación</th><th>Cant.</th></tr></thead>
     <tbody>${items.map((item) => `<tr>
       <td class="rx-med-nombre">${escapeHtml(item.medicamento)}</td>
       ${celda(item.dosis)}${celda(item.presentacion)}${celda(item.cantidad)}
@@ -685,7 +688,7 @@ function tablaDeMedicamentos(receta) {
 }
 
 /* En la receta de dos bloques, Indicaciones empieza con una linea por
-   medicamento («Amoxicilina 500 mg: 1 capsula, via oral, cada 8 horas, por
+   medicamento («Amoxicilina: 1 capsula, via oral, cada 8 horas, por
    7 dias») y sigue con lo que el doctor escribio. */
 function indicacionesImpresas(receta) {
   const propias = lineas(receta.indicaciones);
@@ -697,7 +700,7 @@ function indicacionesImpresas(receta) {
     if (item.via) partes.push(`vía ${item.via.toLowerCase()}`);
     if (item.frecuencia) partes.push(item.frecuencia.charAt(0).toLowerCase() + item.frecuencia.slice(1));
     if (item.dias) partes.push(`por ${item.dias} ${Number(item.dias) === 1 ? "día" : "días"}`);
-    return partes.length ? `${nombreConDosis(item)}: ${partes.join(", ")}` : "";
+    return partes.length ? `${nombreEnIndicaciones(item)}: ${partes.join(", ")}` : "";
   }).filter(Boolean);
   return [...deLosMedicamentos, ...propias];
 }
