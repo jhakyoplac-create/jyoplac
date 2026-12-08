@@ -86,7 +86,7 @@ def citas_del_dia(db, fecha, hoy, config):
     with db() as conn:
         filas = conn.execute(
             f"""
-            SELECT a.id, a.date, a.time, a.status, a.doctor, a.patient_id,
+            SELECT a.id, a.date, a.time, a.status, a.doctor, a.service, a.patient_id,
                    a.reminder_sent_at, a.reminder_sent_by, p.name, p.phone
               FROM appointments a
               LEFT JOIN patients p ON p.id = a.patient_id
@@ -103,6 +103,8 @@ def citas_del_dia(db, fecha, hoy, config):
             "time": str(fila["time"] or ""),
             "status": fila["status"] or "",
             "doctor": fila["doctor"] or "",
+            # a que viene: el aviso lo dice, igual que el que recepcion manda a mano
+            "service": fila["service"] or "",
             "patientId": fila["patient_id"] or "",
         })
         pacientes[fila["patient_id"]] = {
