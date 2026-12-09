@@ -528,6 +528,8 @@ function mapApiPatient(row) {
     guardianAddress: row.guardian_address || row.guardianAddress || "",
     // calculados por el servidor: el navegador no tiene todas las citas
     lastAttended: (row.last_attended || row.lastAttended || "").slice(0, 10),
+    // el tratamiento de esa ultima atencion: sale en el archivo de pacientes
+    lastService: row.last_service || row.lastService || "",
     nextAppointment: (row.next_appointment || row.nextAppointment || "").slice(0, 10),
     totalAppointments: Number(row.total_appointments ?? row.totalAppointments ?? 0),
     estado: row.estado || "",
@@ -13951,7 +13953,10 @@ function bindEvents() {
         celular: patient.phone,
         edad: patientAgeText(patient) || "",
         doctor: patient.doctor,
-        tratamiento: patient.mainTreatment,
+        /* Lo ultimo que se le hizo: el tratamiento de su ultima cita atendida.
+           Antes salia el de la ficha, que casi siempre dice «Consulta». Si
+           nunca se atendio, queda el de la ficha, que es a lo que vino. */
+        tratamiento: patient.lastService || patient.mainTreatment || "",
         saldo: patientDebt(patient.id),
         veces_atendido: patient.totalAppointments ?? "",
         ultima_llamada: patient.contactDate || "",

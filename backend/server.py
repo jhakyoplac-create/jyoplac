@@ -1406,6 +1406,9 @@ def list_patients():
             SELECT p.*,
                    (SELECT MAX(a.date) FROM appointments a
                      WHERE a.patient_id = p.id AND a.status = 'ATENDIDA') AS last_attended,
+                   (SELECT a.service FROM appointments a
+                     WHERE a.patient_id = p.id AND a.status = 'ATENDIDA'
+                     ORDER BY a.date DESC, a.time DESC LIMIT 1) AS last_service,
                    (SELECT MIN(a.date) FROM appointments a
                      WHERE a.patient_id = p.id AND a.date >= ?
                        AND a.status IN {activos}) AS next_appointment,
