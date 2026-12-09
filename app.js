@@ -4,6 +4,18 @@ const API_TOKEN_EXPIRES_KEY = `${STORAGE_KEY}-api-token-expires`;
 const API_USER_KEY = `${STORAGE_KEY}-api-user`;
 const API_ENABLED = location.protocol === "http:" || location.protocol === "https:";
 const API_SESSION_MS = 4 * 60 * 60 * 1000;
+/* Los resultados de una llamada, con las mismas claves que acepta el servidor
+   (/api/patient-contact). Desde el 2026-08-06 el codigo los usaba sin que
+   estuvieran escritos en ningun lado: por eso «Registrar llamada», el archivo
+   de pacientes y el de pacientes por llamar fallaban sin avisar. Se noto el
+   2026-12-08 al probar el Excel de pacientes. */
+const RESULTADOS_LLAMADA = {
+  VOLVERA: "Quedó en venir",
+  NO_CONTESTO: "No contestó",
+  NUMERO_ERRADO: "Número equivocado",
+  NO_INTERESA: "No le interesa",
+  SIN_RESULTADO: "Sin resultado",
+};
 
 const seedData = {
   config: {
@@ -10956,6 +10968,51 @@ function upsert(collection, item) {
   else collection.push(item);
 }
 
+/* Una lista como Excel de verdad (.xlsx). El CSV se abria bien en unas
+   computadoras y en otras salia todo en una sola columna: separa con punto y
+   coma, y Excel solo lo entiende asi donde Windows esta configurado con ese
+   separador. Un .xlsx se abre igual en cualquiera (2026-12-08). La libreria se
+   trae de internet al pulsar; si no hay internet, sale el CSV de siempre.
+   «textos» son las columnas que no deben perder el cero de adelante (DNI,
+   celular); «fechas», las que van como fecha; «soles», las de dinero. */
+async function descargarExcel(nombre, filas, { hoja = "Lista", textos = [], fechas = [], soles = [] } = {}) {
+  if (!filas.length) return;
+  try {
+    const XLSX = await import("https://cdn.jsdelivr.net/npm/xlsx@0.18.5/+esm");
+    const columnas = [...new Set(filas.flatMap((fila) => Object.keys(fila)))];
+    // la fecha, como numero de dia de Excel sacado de sus componentes: sin zona horaria
+    const diaDeExcel = (iso) => {
+      const partes = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || ""));
+      return partes ? Date.UTC(Number(partes[1]), Number(partes[2]) - 1, Number(partes[3])) / 86400000 + 25569 : "";
+    };
+    const celdas = filas.map((fila) => columnas.map((columna) => {
+      const valor = fila[columna];
+      if (textos.includes(columna)) return String(valor ?? "");
+      if (fechas.includes(columna)) return diaDeExcel(valor);
+      return valor ?? "";
+    }));
+    const ws = XLSX.utils.aoa_to_sheet([columnas, ...celdas]);
+    celdas.forEach((fila, r) => {
+      columnas.forEach((columna, c) => {
+        const celda = ws[XLSX.utils.encode_cell({ r: r + 1, c })];
+        if (!celda || typeof celda.v !== "number") return;
+        if (fechas.includes(columna)) { celda.t = "n"; celda.z = "dd/mm/yyyy"; }
+        else if (soles.includes(columna)) celda.z = '"S/" #,##0.00';
+      });
+    });
+    ws["!cols"] = columnas.map((columna, c) => ({
+      wch: Math.min(45, Math.max(10, columna.length + 2, ...celdas.slice(0, 400).map((fila) => (fechas.includes(columna) ? 10 : String(fila[c] ?? "").length) + 2)))
+    }));
+    ws["!autofilter"] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: celdas.length, c: columnas.length - 1 } }) };
+    const libro = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(libro, ws, hoja);
+    XLSX.writeFile(libro, `${nombre}.xlsx`, { compression: true });
+  } catch (error) {
+    console.warn("No se pudo armar el Excel; sale el CSV.", error);
+    exportCsv(`${nombre}.csv`, filas);
+  }
+}
+
 function exportCsv(filename, rows) {
   if (!rows.length) return;
   const headers = [...new Set(rows.flatMap((row) => Object.keys(row)))];
@@ -13936,10 +13993,14 @@ function bindEvents() {
      al final los nuevos y los que ya tienen su cita. */
   const ORDEN_DEL_CSV = ["SIN CITA", "CONTROL VENCIDO", "INACTIVO", "NUEVO", "ACTIVO"];
   const lugarEnElCsv = (estado) => (ORDEN_DEL_CSV.includes(estado) ? ORDEN_DEL_CSV.indexOf(estado) : ORDEN_DEL_CSV.length);
-  $("#exportPatientsBtn").addEventListener("click", () => {
+  $("#exportPatientsBtn").addEventListener("click", async () => {
     const enOrden = [...state.patients].sort((a, b) =>
       lugarEnElCsv(patientStatus(a)) - lugarEnElCsv(patientStatus(b)) || String(a.name || "").localeCompare(String(b.name || "")));
-    exportCsv(`pacientes-${todayISO()}.csv`, enOrden.map((patient) => {
+    const boton = $("#exportPatientsBtn");
+    const rotulo = boton.textContent;
+    boton.disabled = true;
+    boton.textContent = "Armando…";
+    await descargarExcel(`pacientes-${todayISO()}`, enOrden.map((patient) => {
       const estado = patientStatus(patient);
       const dias = patient.lastAttended ? daysSince(patient.lastAttended) : null;
       return {
@@ -13968,7 +14029,9 @@ function bindEvents() {
         registrado_por: patient.createdByName,
         id: patient.id,
       };
-    }));
+    }), { hoja: "Pacientes", textos: ["dni", "celular"], fechas: ["proxima_cita", "ultima_atencion", "ultima_llamada", "nacimiento", "registrado"], soles: ["saldo"] });
+    boton.disabled = false;
+    boton.textContent = rotulo;
   });
   $("#patientsToCallTable")?.addEventListener("click", (event) => {
     const boton = event.target.closest("[data-call-patient]");
