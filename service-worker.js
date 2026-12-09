@@ -1,15 +1,15 @@
-const CACHE_NAME = "cm-dental-shell-v281";
+const CACHE_NAME = "cm-dental-shell-v282";
 const SHELL_FILES = [
   "/",
   "/index.html",
   "/styles.css?v=20261202-pasar-pacientes",
   "/odontograma.css?v=20261010-color-al-lado-del-tipo",
   "/precios-odontograma.js?v=20261115-precios-elegir",
-  "/app.js?v=20261208-pacientes-excel",
+  "/app.js?v=20261209-evolucion-quitar-fila",
   "/fotos.js?v=20261116-respaldo-y-pdf",
   "/respaldo-drive.js?v=20261116-respaldo-y-pdf",
   "/dialogos.js?v=20261019-ventanas",
-  "/hojas-extra.js?v=20261104-una-hoja",
+  "/hojas-extra.js?v=20261209-evolucion-quitar-fila",
   "/recetas.js?v=20261202-receta-concentracion",
   "/ver-contrasena.js?v=20261005-ojo-contrasena",
   "/odontograma.js?v=20261118-una-impresion",

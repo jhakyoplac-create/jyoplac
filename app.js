@@ -653,6 +653,8 @@ function mapApiClinicalHistory(row) {
     ...(row.cie10 != null ? { cie10: row.cie10 } : {}),
     // lo escrito en "Alta del paciente"; sin escribir, la hoja pone la fecha del alta
     ...(row.alta_paciente != null ? { altaPaciente: row.alta_paciente } : {}),
+    // la fila se quito de la Hoja de evolucion con su «x»; la nota sigue entera
+    ...(row.fuera_de_evolucion ? { fueraDeEvolucion: true } : {}),
   };
 }
 
@@ -11172,6 +11174,11 @@ function bindHojasExtra() {
     const borrarFila = event.target.closest("[data-ev-borrar]");
     if (borrarFila) {
       if (await H.borrarFilaDeEvolucion(borrarFila.dataset.paciente, borrarFila.dataset.evBorrar)) renderClinicalHistory();
+      return;
+    }
+    const quitarNota = event.target.closest("[data-ev-quitar-nota]");
+    if (quitarNota) {
+      if (await H.quitarNotaDeEvolucion(quitarNota.dataset.paciente, quitarNota.dataset.evQuitarNota)) renderClinicalHistory();
       return;
     }
     const imprimirEstomatologica = event.target.closest("[data-imprimir-estomatologica]");

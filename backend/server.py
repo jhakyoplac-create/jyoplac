@@ -432,6 +432,9 @@ def migrate_db(conn):
     ensure_column(conn, "clinical_history", "cie10", "TEXT")
     ensure_column(conn, "clinical_history", "hora", "TEXT")
     ensure_column(conn, "clinical_history", "alta_paciente", "TEXT")
+    # La nota que se saco de la Hoja de evolucion con su «x»: sigue en el
+    # historial, con su cobro, y solo deja de salir en esa hoja.
+    ensure_column(conn, "clinical_history", "fuera_de_evolucion", "TEXT")
     # La firma del cirujano dentista en el consentimiento, con su propia fecha.
     ensure_column(conn, "consentimientos", "firma_doctor", "TEXT")
     ensure_column(conn, "consentimientos", "fecha_doctor", "TEXT")
@@ -2828,6 +2831,11 @@ class DentalHandler(SimpleHTTPRequestHandler):
                             f"UPDATE clinical_history SET {columna} = ? WHERE id = ?",
                             (str(data[clave] or ""), item_id),
                         )
+                if "fueraDeEvolucion" in data and data["fueraDeEvolucion"] is not None:
+                    conn.execute(
+                        "UPDATE clinical_history SET fuera_de_evolucion = ? WHERE id = ?",
+                        ("1" if data["fueraDeEvolucion"] else "", item_id),
+                    )
                 if data.get("attended", True):
                     conn.execute(
                         """

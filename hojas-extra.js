@@ -471,6 +471,23 @@ async function borrarFilaDeEvolucion(patientId, filaId) {
   return true;
 }
 
+/* Las filas de la hoja salen de dos lados: lo escrito directo en ella y las
+   notas clinicas del paciente. Las primeras tenian su «x» para borrarlas; las
+   segundas no, y tampoco habia otra forma de sacarlas: una atencion anotada
+   por error se quedaba en la hoja para siempre (VittaDent, 2026-12-09). La
+   «x» de una fila que viene de una nota la saca de la hoja y nada mas: la
+   nota, su cobro y su deuda siguen en el historial del paciente. */
+async function quitarNotaDeEvolucion(patientId, notaId) {
+  const nota = state.clinicalHistory.find((item) => item.id === notaId && item.patientId === patientId);
+  if (!nota || !canManageClinical()) return false;
+  if (!(await uiConfirm("¿Quitar esta fila de la hoja de evolución?\n\nLa atención sigue en el historial del paciente, con su cobro. Solo deja de salir en esta hoja."))) return false;
+  nota.fueraDeEvolucion = true;
+  // appointmentId vacio: guardar la nota desde aqui no debe tocar la agenda
+  saveClinicalHistoryApi({ ...nota, appointmentId: "" }).catch((error) => uiAlert(error.message));
+  if (!API_ENABLED) saveState();
+  return true;
+}
+
 function hojaDeEvolucion(patientId, { pantalla = true } = {}) {
   const patient = patientById(patientId);
   if (!patient) return `<p class="muted">Elige un paciente para ver su hoja de evolución.</p>`;
@@ -483,7 +500,7 @@ function hojaDeEvolucion(patientId, { pantalla = true } = {}) {
      guardadas y lo escrito directo en la hoja. En las de las notas el
      procedimiento y el CIE-10 van en campos propios -evolucion y cie10- para
      no tocar el motivo ni el procedimiento de la nota. */
-  const deNotas = atencionesDelPaciente(patientId).map((nota) => ({
+  const deNotas = atencionesDelPaciente(patientId).filter((nota) => !nota.fueraDeEvolucion).map((nota) => ({
     tipo: "nota",
     id: nota.id,
     date: nota.date,
@@ -529,9 +546,9 @@ function hojaDeEvolucion(patientId, { pantalla = true } = {}) {
       <td class="ev-firma">${firma(fila.doctor, sePuedeEscribir && doctores.length
         ? elegirDoctor(fila.doctor, `${fila.tipo === "nota" ? `data-ev-nota="${escapeHtml(fila.id)}"` : `data-ev-fila="${escapeHtml(fila.id)}"`} data-paciente="${patient.id}" aria-label="Doctor que atendió"`)
         : "")}</td>
-      <td class="ev-vb">${sePuedeEscribir && fila.tipo === "mano"
+      <td class="ev-vb">${!sePuedeEscribir ? "" : fila.tipo === "mano"
         ? `<button class="ev-borrar" type="button" title="Borrar esta fila" data-ev-borrar="${escapeHtml(fila.id)}" data-paciente="${patient.id}">×</button>`
-        : ""}</td>
+        : `<button class="ev-borrar" type="button" title="Quitar esta fila de la hoja (la atención sigue en el historial)" data-ev-quitar-nota="${escapeHtml(fila.id)}" data-paciente="${patient.id}">×</button>`}</td>
     </tr>`).join("");
 
   // la fila donde se escribe la atencion de hoy; en el papel no sale
@@ -1281,5 +1298,5 @@ function cambiarFormatoDelOdontograma(marcado) {
   return true;
 }
 
-window.HojasExtra = { fecha, membrete, fichaDeDatos, marcarSiNoDeLaFicha, cargarFoto, ponerFotoDelDni, traerFotoDeLaFicha, imprimirFichaDeDatos, ponerFoto, quitarFoto, hojaDeEvolucion, imprimirHojaDeEvolucion, guardarCeldaDeEvolucion, cambiarDoctorDeEvolucion, borrarFilaDeEvolucion, presupuestoImpreso, imprimirPresupuesto, fichaEstomatologica, imprimirFichaEstomatologica, alternarMarcaEstomatologica, cambiarFormatoDelOdontograma };
+window.HojasExtra = { fecha, membrete, fichaDeDatos, marcarSiNoDeLaFicha, cargarFoto, ponerFotoDelDni, traerFotoDeLaFicha, imprimirFichaDeDatos, ponerFoto, quitarFoto, hojaDeEvolucion, imprimirHojaDeEvolucion, guardarCeldaDeEvolucion, cambiarDoctorDeEvolucion, borrarFilaDeEvolucion, quitarNotaDeEvolucion, presupuestoImpreso, imprimirPresupuesto, fichaEstomatologica, imprimirFichaEstomatologica, alternarMarcaEstomatologica, cambiarFormatoDelOdontograma };
 })();
