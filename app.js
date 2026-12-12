@@ -10098,6 +10098,154 @@ function renderDailyIncomeBreakdown(month) {
   $("#dailyIncomeBreakdownReport").innerHTML = `<table class="daily-income-table"><thead><tr><th>Fecha</th><th>Bruto</th><th>Efectivo</th><th>Yape</th><th>Plin</th><th>Transfer.</th><th>Tarjeta</th><th>Egresos oper.</th><th>Op. efectivo</th><th>Op. yape</th><th>Op. plin</th><th>Op. transfer.</th><th>Op. tarjeta</th><th>Egresos caja gral.</th><th>Caja efectivo</th><th>Caja yape</th><th>Caja plin</th><th>Caja transfer.</th><th>Caja tarjeta</th><th>A utilidad</th><th>Neto</th></tr></thead><tbody>${rows || `<tr><td colspan="21">Sin ingresos registrados este mes.</td></tr>`}</tbody></table>`;
 }
 
+/* Semana a semana: los ingresos de cada dia de una semana, al lado del mismo
+   dia de la semana del mes con el que se compara, y la diferencia en verde o
+   en rojo. Viene de EmpresaFacil (demo/dental/js/render/admin.js), donde lo
+   pidio Aurea; el 2026-12-11 el dueno pidio publicarlo para todos. El codigo
+   es el mismo: si se cambia alla, se cambia aqui.
+
+   Las semanas son las del calendario, de lunes a domingo, y cada mes tiene
+   las suyas; se compara la semana 1 con la semana 1, dia contra el mismo dia.
+   Un domingo suelto al inicio del mes se queda en la primera semana.
+
+   El ingreso es incomeForDate, el mismo «Bruto» de «Ingresos por día y
+   método». El total de la semana suma todo lo que se ve en cada columna; la
+   semana en curso lleva ademas «Hasta hoy», a la misma altura. */
+const DIAS_DE_LA_SEMANA = ["Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"];
+const semanaElegida = { mes: "", semana: 1 };
+
+function semanasDelMes(mes) {
+  const anio = Number(mes.slice(0, 4));
+  const numeroDeMes = Number(mes.slice(5, 7));
+  const ultimo = new Date(anio, numeroDeMes, 0).getDate();
+  const semanas = [];
+  let semana = null;
+  for (let dia = 1; dia <= ultimo; dia++) {
+    const diaDeLaSemana = new Date(anio, numeroDeMes - 1, dia).getDay();
+    if (!semana || diaDeLaSemana === 1) {
+      if (semana && semana.soloDomingo) {
+        semana.soloDomingo = false;
+      } else {
+        semana = { dias: {}, desde: dia, hasta: dia, soloDomingo: diaDeLaSemana === 0 };
+        semanas.push(semana);
+      }
+    }
+    if (!semana.dias[diaDeLaSemana]) semana.dias[diaDeLaSemana] = [];
+    semana.dias[diaDeLaSemana].push(`${mes}-${String(dia).padStart(2, "0")}`);
+    semana.hasta = dia;
+  }
+  return semanas;
+}
+
+function filasDeSemanaASemana(mes, mesAnterior, semana, hoy = todayISO()) {
+  const actuales = semanasDelMes(mes)[semana - 1]?.dias || {};
+  const anteriores = semanasDelMes(mesAnterior)[semana - 1]?.dias || {};
+  const suma = (fechas) => fechas.reduce((total, fecha) => total + incomeForDate(fecha), 0);
+  const filas = [];
+  // de lunes a sabado; el domingo solo si ese dia entro algo
+  for (const dia of [1, 2, 3, 4, 5, 6, 0]) {
+    const fechas = actuales[dia] || [];
+    const fechasAnteriores = anteriores[dia] || [];
+    if (!fechas.length && !fechasAnteriores.length) continue;
+    const yaLlegaron = fechas.filter((fecha) => fecha <= hoy);
+    const pendiente = fechas.length > 0 && yaLlegaron.length === 0;
+    const actual = yaLlegaron.length ? suma(yaLlegaron) : null;
+    const anterior = fechasAnteriores.length ? suma(fechasAnteriores) : null;
+    if (dia === 0 && !actual && !anterior) continue;
+    const comparable = actual !== null && anterior !== null;
+    filas.push({ dia: DIAS_DE_LA_SEMANA[dia], fechas, fechasAnteriores, actual, anterior, pendiente, esHoy: fechas.includes(hoy), diferencia: comparable ? Math.round((actual - anterior) * 100) / 100 : null });
+  }
+  return filas;
+}
+
+function renderSemanaASemana(mes, mesAnterior, oculto) {
+  const panel = $("#semanaComparaPanel");
+  if (!panel) return;
+  panel.hidden = Boolean(oculto);
+  if (panel.hidden) return;
+  const hoy = todayISO();
+  const semanas = semanasDelMes(mes);
+  const semanasAnteriores = semanasDelMes(mesAnterior);
+  // al entrar o cambiar de mes: la semana de hoy si es el mes en curso
+  if (semanaElegida.mes !== mes) {
+    semanaElegida.mes = mes;
+    const laDeHoy = semanas.findIndex((item) => Object.values(item.dias).some((fechas) => fechas.includes(hoy)));
+    semanaElegida.semana = laDeHoy >= 0 ? laDeHoy + 1 : 1;
+  }
+  if (semanaElegida.semana > semanas.length) semanaElegida.semana = semanas.length;
+  const semana = semanaElegida.semana;
+  const botones = $("#semanaComparaBotones");
+  botones.innerHTML = semanas.map((item, i) => `<button type="button" class="small-btn${i + 1 === semana ? " activo" : ""}" data-semana-compara="${i + 1}" aria-pressed="${i + 1 === semana}" title="Del ${item.desde} al ${item.hasta}">Semana ${i + 1}</button>`).join("");
+  if (!botones.dataset.listo) {
+    botones.dataset.listo = "1";
+    botones.addEventListener("click", (event) => {
+      const boton = event.target.closest("[data-semana-compara]");
+      if (!boton) return;
+      semanaElegida.semana = Number(boton.dataset.semanaCompara) || 1;
+      renderReports();
+    });
+  }
+  const filas = filasDeSemanaASemana(mes, mesAnterior, semana, hoy);
+  const diaYMes = (fecha) => formatDate(fecha).replace(/\s*\d{4}$/, "");
+  const fechasEscritas = (fechas) => escapeHtml(fechas.map(diaYMes).join(" y "));
+  const flecha = (diferencia) => {
+    if (diferencia === null) return `<span class="muted">—</span>`;
+    if (diferencia === 0) return `<span class="semana-compara-dif igual">= igual</span>`;
+    return `<span class="semana-compara-dif ${diferencia > 0 ? "sube" : "baja"}">${diferencia > 0 ? "▲ +" : "▼ −"}${money(Math.abs(diferencia))}</span>`;
+  };
+  const monto = (valor, hayFechas) => (valor === null
+    ? `<span class="muted">${hayFechas ? "aún no llega" : "no hay ese día"}</span>`
+    : money(valor));
+  /* El total suma todo lo que se ve en su columna. La version anterior dejaba
+     fuera lo que no tenia con que compararse, y una semana que aun no llega
+     mostraba noviembre con sus seis montos y un total de S/ 0: Aurea lo
+     reporto como que «falta el total» (2026-12-10). Para la semana en curso
+     va ademas la fila «Hasta hoy», que compara solo los dias que ya pasaron:
+     ahi es donde se ve si se va ganando o perdiendo. */
+  let totalActual = 0;
+  let totalAnterior = 0;
+  let hastaHoyActual = 0;
+  let hastaHoyAnterior = 0;
+  const pendientes = filas.filter((fila) => fila.pendiente).length;
+  const llegaron = filas.filter((fila) => fila.actual !== null).length;
+  const cuerpo = filas.map((fila) => {
+    totalActual += fila.actual || 0;
+    totalAnterior += fila.anterior || 0;
+    if (!fila.pendiente) {
+      hastaHoyActual += fila.actual || 0;
+      hastaHoyAnterior += fila.anterior || 0;
+    }
+    return `<tr>
+      <td><strong>${fila.dia}</strong>${fila.esHoy ? ` <span class="semana-compara-hoy">hoy</span>` : ""}</td>
+      <td>${monto(fila.anterior, fila.fechasAnteriores.length > 0)}<small>${fechasEscritas(fila.fechasAnteriores)}</small></td>
+      <td><strong>${monto(fila.actual, fila.fechas.length > 0)}</strong><small>${fechasEscritas(fila.fechas)}</small></td>
+      <td>${flecha(fila.diferencia)}</td>
+    </tr>`;
+  }).join("");
+  const redondo = (valor) => Math.round(valor * 100) / 100;
+  const enCurso = pendientes > 0 && llegaron > 0;
+  const filaHastaHoy = enCurso
+    ? `<tr class="semana-compara-hasta-hoy"><td><strong>Hasta hoy</strong></td><td><strong>${money(hastaHoyAnterior)}</strong></td><td><strong>${money(hastaHoyActual)}</strong></td><td>${flecha(redondo(hastaHoyActual - hastaHoyAnterior))}</td></tr>`
+    : "";
+  const totalDelMes = llegaron > 0 ? money(totalActual) : `<span class="muted">aún no llega</span>`;
+  const diferenciaDelTotal = pendientes > 0
+    ? `<span class="muted">${enCurso ? "semana en curso" : "—"}</span>`
+    : flecha(filas.length ? redondo(totalActual - totalAnterior) : null);
+  const nombreDelMes = (cual) => new Date(Number(cual.slice(0, 4)), Number(cual.slice(5, 7)) - 1, 1).toLocaleDateString("es-PE", { month: "long" }).toLowerCase();
+  const tramo = (item, cual) => (item ? `${item.desde === item.hasta ? `el ${item.desde}` : `del ${item.desde} al ${item.hasta}`} de ${nombreDelMes(cual)}` : `${nombreDelMes(cual)} no tiene esa semana`);
+  const nota = enCurso
+    ? "La semana aún no termina: «Hasta hoy» compara solo los días que ya pasaron."
+    : pendientes > 0
+      ? `Esta semana aún no llega en ${nombreDelMes(mes)}.`
+      : "Cada día se compara con el mismo día de la semana del otro mes.";
+  $("#semanaComparaReport").innerHTML = `<table class="semana-compara-tabla">
+    <thead><tr><th>Día</th><th>${escapeHtml(monthLabel(mesAnterior))}</th><th>${escapeHtml(monthLabel(mes))}</th><th>Diferencia</th></tr></thead>
+    <tbody>${cuerpo || `<tr><td colspan="4">Sin días en esta semana.</td></tr>`}</tbody>
+    <tfoot>${filaHastaHoy}<tr><td><strong>Total de la semana</strong></td><td><strong>${money(totalAnterior)}</strong></td><td><strong>${totalDelMes}</strong></td><td>${diferenciaDelTotal}</td></tr></tfoot>
+  </table>
+  <p class="muted semana-compara-nota">Semana ${semana}: ${escapeHtml(tramo(semanas[semana - 1], mes))}, contra ${escapeHtml(tramo(semanasAnteriores[semana - 1], mesAnterior))}. ${nota}</p>`;
+}
+
 function renderReports() {
   if (!$("#reportMonth").value) $("#reportMonth").value = todayISO().slice(0, 7);
   if (!$("#compareMonth").value) $("#compareMonth").value = previousMonth($("#reportMonth").value);
@@ -10127,6 +10275,7 @@ function renderReports() {
   ].map(([label, current, previous, variation]) => `<tr><td>${label}</td><td>${current}</td><td>${previous}</td><td><strong>${variation}</strong></td></tr>`).join("");
   $("#monthCompareReport").innerHTML = `<table><thead><tr><th>Indicador</th><th>${monthLabel(month)}</th><th>${monthLabel(compareMonth)}</th><th>Variacion</th></tr></thead><tbody>${compareRows}</tbody></table>`;
   renderDailyIncomeBreakdown(month);
+  renderSemanaASemana(month, compareMonth, false);
 
   renderCommissions();
 

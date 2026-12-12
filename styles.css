@@ -8976,3 +8976,97 @@ dialog.ui-dialogo {
     grid-template-columns: 1fr;
   }
 }
+
+/* Reportes: «Semana a semana». Viene de EmpresaFacil. El verde y el rojo van
+   fijos y no por las variables del tema: aqui el color dice si subio o bajo.
+   El tamaño va en la celda: en estas tablas td le gana a la tabla. */
+.semana-compara-botones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.semana-compara-botones .small-btn.activo {
+  background: var(--brand-primary);
+  border-color: var(--brand-primary);
+  color: var(--brand-on-primary, #ffffff);
+}
+/* En el celular las tablas tienen un ancho minimo de 560 px y se deslizan;
+   esta tiene cuatro columnas cortas y entra entera, sin deslizar. */
+.semana-compara-tabla {
+  min-width: 0;
+  width: 100%;
+}
+.semana-compara-tabla td,
+.semana-compara-tabla th {
+  text-align: right;
+  vertical-align: top;
+}
+@media (max-width: 560px) {
+  .semana-compara-tabla td,
+  .semana-compara-tabla th {
+    padding-left: 4px;
+    padding-right: 4px;
+    font-size: 13px;
+  }
+  .semana-compara-dif {
+    padding: 2px 6px;
+    font-size: 12px;
+  }
+}
+.semana-compara-tabla td:first-child,
+.semana-compara-tabla th:first-child {
+  text-align: left;
+}
+.semana-compara-tabla td small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+.semana-compara-tabla td .muted {
+  font-weight: 400;
+}
+.semana-compara-dif {
+  display: inline-block;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.semana-compara-dif.sube {
+  background: #e3f5ea;
+  color: #17713c;
+}
+.semana-compara-dif.baja {
+  background: #fde8e6;
+  color: #b3261e;
+}
+.semana-compara-dif.igual {
+  background: #efefef;
+  color: #555555;
+}
+/* «Hasta hoy»: lo que va de la semana en curso, a la misma altura. Fondo
+   neutro: con --green-soft la fila salia verde en los consultorios sin tema
+   dorado, aunque la diferencia fuera en contra. */
+.semana-compara-tabla tfoot tr.semana-compara-hasta-hoy td {
+  background: rgba(127, 127, 127, 0.1);
+}
+.semana-compara-tabla tfoot tr.semana-compara-hasta-hoy + tr td {
+  border-top: 1px solid var(--line);
+}
+.semana-compara-hoy {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--brand-primary);
+  color: var(--brand-on-primary, #ffffff);
+  font-size: 11px;
+  font-weight: 700;
+}
+.semana-compara-tabla tfoot td {
+  border-top: 2px solid var(--line);
+}
+.semana-compara-nota {
+  margin: 10px 0 0;
+  font-size: 13px;
+}
