@@ -1573,6 +1573,11 @@ async function closeCashApi(payload) {
   return apiFetch("/api/cash/close", { method: "POST", body: JSON.stringify(payload) });
 }
 
+async function reopenCashApi(id) {
+  if (!API_ENABLED || !apiToken) return null;
+  return apiFetch("/api/cash/reopen", { method: "POST", body: JSON.stringify({ id }) });
+}
+
 function blankStateFromCurrent() {
   return normalizeState({
     ...structuredClone(seedData),
@@ -2040,6 +2045,26 @@ function pendingCashDebtTotal() {
 
 function cashSessionToday() {
   return activeOpenCashSession();
+}
+
+/* La caja que se puede reabrir: la ultima, si ya se cerro y no hay otra
+   abierta. Puede ser la de hoy o la del dia anterior -se cerro el sabado y el
+   lunes se recuerda un pago-; en cuanto se abre la caja siguiente, la anterior
+   ya no se reabre. Es la misma regla que aplica el servidor en
+   /api/cash/reopen. */
+function cajaQueSePuedeReabrir() {
+  if (activeOpenCashSession()) return null;
+  const ultima = [...state.cashSessions].sort((a, b) =>
+    String(b.date || "").localeCompare(String(a.date || "")) ||
+    String(b.openedAt || "").localeCompare(String(a.openedAt || "")))[0];
+  return ultima?.closedAt ? ultima : null;
+}
+
+/* La caja de hoy, ya cerrada. Mientras exista no se abre otra: una caja por
+   dia. Lo que cabe es reabrirla (administrador o doctor). */
+function cajaDeHoyCerrada() {
+  const ultima = cajaQueSePuedeReabrir();
+  return ultima && ultima.date === todayISO() ? ultima : null;
 }
 
 function cashSessionsToday() {
@@ -3224,6 +3249,12 @@ function canManageExpenses() {
 
 function canManageCash() {
   return ["ADMIN", "DOCTOR", "DOCTOR_TRABAJADOR", "RECEPCION"].includes(currentUser()?.role);
+}
+
+/* Reabrir una caja cerrada deshace un cierre ya cuadrado: le toca al
+   administrador o al doctor. Recepcion, una vez cerrada, ya no la abre. */
+function puedeReabrirCaja() {
+  return ["ADMIN", "DOCTOR"].includes(currentUser()?.role);
 }
 
 function canManageInventory() {
@@ -9046,8 +9077,34 @@ function toggleCashLockedState(isOpen) {
   const closeCashBtn = $("#closeCashBtn");
   if (openCashBtn) openCashBtn.disabled = !canManageCash();
   if (closeCashBtn) closeCashBtn.disabled = !isOpen || !canManageCash();
+  /* Se reabre la ultima caja cerrada. Si es la de hoy, «Abrir caja del día»
+     se quita de delante: abrir otra no cabe. Si es de un dia anterior, salen
+     los dos botones: reabrir esa, o abrir la de hoy; el de reabrir dice de que
+     dia es. A quien no puede reabrir -recepcion-, con la de hoy cerrada el
+     boton de abrir le queda apagado hasta manana. */
+  const reopenCashBtn = $("#reopenCashBtn");
+  const hoy = todayISO();
+  const reabrible = puedeReabrirCaja() ? cajaQueSePuedeReabrir() : null;
+  const reabribleDeHoy = Boolean(reabrible && reabrible.date === hoy);
+  const seReabreAqui = Boolean(reabrible && (reabrible.date === cashViewDate() || cashViewDate() === hoy));
+  if (reopenCashBtn) {
+    reopenCashBtn.hidden = !seReabreAqui;
+    reopenCashBtn.textContent = reabrible && !reabribleDeHoy ? `Reabrir caja del ${formatDate(reabrible.date)}` : "Reabrir caja";
+  }
+  if (openCashBtn) openCashBtn.hidden = seReabreAqui && reabribleDeHoy;
+  const cerradaHoy = Boolean(cajaDeHoyCerrada());
+  if (openCashBtn && cerradaHoy) openCashBtn.disabled = true;
   const lockedMessage = $("#cashLockedMessage");
-  if (lockedMessage) lockedMessage.hidden = isOpen;
+  if (lockedMessage) {
+    lockedMessage.hidden = isOpen;
+    lockedMessage.textContent = seReabreAqui && reabribleDeHoy
+      ? "La caja de hoy ya se cerró. Si faltó anotar algo, usa «Reabrir caja»."
+      : cerradaHoy
+        ? (puedeReabrirCaja()
+          ? "La caja de hoy ya se cerró. Si faltó anotar algo, vuelve a la fecha de hoy y usa «Reabrir caja»."
+          : "La caja de hoy ya se cerró. Solo el administrador o el doctor pueden reabrirla.")
+        : "Primero abre la caja del día para registrar pagos o egresos.";
+  }
 }
 
 function renderCampaigns() {
@@ -13847,7 +13904,12 @@ function bindEvents() {
     const cashDate = todayISO();
     const sessionForDate = state.cashSessions.find((session) => session.date === cashDate);
     if (sessionForDate) {
-      uiAlert(`La caja de ${formatDate(cashDate)} ya fue registrada. Para revisar sus pagos, selecciona esa fecha en Fecha de caja.`);
+      /* Una caja por dia: con la de hoy cerrada no se abre otra. Lo que cabe
+         es reabrir la misma, con todo lo del dia, y eso le toca al
+         administrador o al doctor. */
+      uiAlert(puedeReabrirCaja()
+        ? "La caja de hoy ya se cerró. Para anotar algo que faltó usa «Reabrir caja»: se abre la misma caja, con todos los pagos del día."
+        : "La caja de hoy ya se cerró. Solo el administrador o el doctor pueden reabrirla.");
       selectedCashViewDate = cashDate;
       render();
       return;
@@ -13952,6 +14014,68 @@ function bindEvents() {
 
   $("#openingCash").addEventListener("input", () => renderCashBox());
   $("#closingCash").addEventListener("input", () => renderCashBox());
+  /* Reabrir la caja (2026-12-14, igual que en EmpresaFacil). Se deshace el
+     cierre en vez de abrir otra caja: la misma vuelve a quedar abierta con
+     todo lo suyo y al terminar se cierra y se cuadra de nuevo. El servidor
+     hace el cambio; aqui se refleja y se vuelve a pedir lo del dia. */
+  $("#reopenCashBtn")?.addEventListener("click", async () => {
+    if (!puedeReabrirCaja()) {
+      uiAlert("Reabrir la caja le toca al administrador o al doctor.");
+      return;
+    }
+    let session = cajaQueSePuedeReabrir();
+    if (!session) {
+      uiAlert("No hay una caja cerrada para reabrir.");
+      return;
+    }
+    const idDeLaCaja = session.id;
+    const cierre = new Date(session.closedAt);
+    const hora = cierre.toLocaleTimeString("es-PE", { hour: "numeric", minute: "2-digit" });
+    const esDeHoy = session.date === todayISO();
+    const cual = esDeHoy ? "La caja de hoy" : `La caja del ${formatDate(session.date)}`;
+    const diaDelCierre = cierre.toLocaleDateString("en-CA");
+    const cuando = diaDelCierre === todayISO() ? (esDeHoy ? `cerrada a las ${hora}` : `cerrada hoy a las ${hora}`) : `cerrada el ${formatDate(diaDelCierre)} a las ${hora}`;
+    const despues = esDeHoy ? "Después hay que cerrarla y cuadrarla otra vez." : "Después hay que cerrarla y cuadrarla otra vez, y recién entonces abrir la caja de hoy.";
+    if (!(await uiConfirm(`${cual}, ${cuando}, se va a reabrir tal como quedó: vuelven a verse todos sus pagos y se puede anotar lo que faltó. ${despues} ¿Reabrir la caja?`))) return;
+    // la pantalla se refresca sola cada pocos segundos: se vuelve a tomar la caja despues de la pregunta
+    session = cajaQueSePuedeReabrir();
+    if (!session || session.id !== idDeLaCaja) {
+      render();
+      uiAlert("La caja cambió mientras respondías (otro equipo la actualizó). Revisa la pantalla.");
+      return;
+    }
+    try {
+      await reopenCashApi(session.id);
+    } catch (error) {
+      uiAlert(error.message);
+      refreshCashStateApi().catch(() => {});
+      return;
+    }
+    const fecha = session.date;
+    const contadoAntes = Number(session.closingCash || 0);
+    session = state.cashSessions.find((item) => item.id === idDeLaCaja) || session;
+    session.closedAt = "";
+    session.closingCash = 0;
+    session.difference = 0;
+    session.incomeTotal = 0;
+    session.expenseTotal = 0;
+    state.payments.forEach((payment) => {
+      if (payment.date === fecha) payment.closed = false;
+    });
+    state.expenses.forEach((expense) => {
+      if (expense.date === fecha) expense.closed = false;
+    });
+    setPettyCashAllocation(fecha, Number(session.openingCash || 0));
+    // la pantalla pasa a mostrar la caja reabierta, sea de hoy o de antes
+    selectedCashViewDate = "";
+    if (!API_ENABLED) {
+      addLocalAuditEvent("CAJA_REABIERTA", `Reabrió la caja del ${formatDate(fecha)} (estaba cerrada con ${money(contadoAntes)} contados)`);
+      saveState();
+    }
+    render();
+    refreshActiveViewApi({ porAccionDelUsuario: true });
+  });
+
   $("#cashViewDate")?.addEventListener("change", (event) => {
     selectedCashViewDate = event.target.value || "";
     renderPayments();

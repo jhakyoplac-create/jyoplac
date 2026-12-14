@@ -1,11 +1,11 @@
-const CACHE_NAME = "cm-dental-shell-v283";
+const CACHE_NAME = "cm-dental-shell-v284";
 const SHELL_FILES = [
   "/",
   "/index.html",
-  "/styles.css?v=20261211-semana-a-semana",
+  "/styles.css?v=20261214-reabrir-caja",
   "/odontograma.css?v=20261010-color-al-lado-del-tipo",
   "/precios-odontograma.js?v=20261115-precios-elegir",
-  "/app.js?v=20261211-semana-a-semana",
+  "/app.js?v=20261214-reabrir-caja",
   "/fotos.js?v=20261116-respaldo-y-pdf",
   "/respaldo-drive.js?v=20261116-respaldo-y-pdf",
   "/dialogos.js?v=20261019-ventanas",

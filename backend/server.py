@@ -4045,6 +4045,64 @@ class DentalHandler(SimpleHTTPRequestHandler):
             anotar(user, "CAJA_CIERRE", f"Cerro la caja del {date}")
             return send_json(self, {"ok": True, "difference": difference})
 
+        # Reabrir la caja (2026-12-14). Se deshace el cierre de la ultima caja
+        # cerrada, sea de hoy o del dia anterior, mientras no se haya abierto
+        # la siguiente: la misma caja vuelve a quedar abierta con todos sus
+        # pagos, se anota lo que falto y se cierra y cuadra otra vez. Solo
+        # cambian tres cosas: la caja deja de tener hora de cierre, sus pagos
+        # y egresos dejan de estar marcados como cerrados y la caja chica
+        # vuelve a figurar entregada. Ningun monto se toca. Le toca al
+        # administrador o al doctor; recepcion, una vez cerrada, no reabre.
+        if parsed.path == "/api/cash/reopen":
+            user = require_role(self, {"ADMIN", "DOCTOR"})
+            if not user:
+                return
+            data = read_json(self)
+            with db() as conn:
+                abierta = conn.execute(
+                    "SELECT date FROM cash_sessions WHERE closed_at IS NULL ORDER BY opened_at ASC LIMIT 1"
+                ).fetchone()
+                if abierta:
+                    return send_json(
+                        self,
+                        {"error": f"La caja de {abierta['date']} esta abierta. Cierrala antes de reabrir otra."},
+                        409,
+                    )
+                ultima = conn.execute(
+                    "SELECT * FROM cash_sessions ORDER BY date DESC, opened_at DESC LIMIT 1"
+                ).fetchone()
+                if not ultima:
+                    return send_json(self, {"error": "No hay una caja cerrada para reabrir."}, 400)
+                if data.get("id") and data.get("id") != ultima["id"]:
+                    return send_json(
+                        self,
+                        {"error": "Solo se puede reabrir la ultima caja cerrada. Actualiza la pantalla y revisa."},
+                        409,
+                    )
+                date = ultima["date"]
+                contado_antes = float(ultima["closing_cash"] or 0)
+                opening_cash = float(ultima["opening_cash"] or 0)
+                conn.execute(
+                    """
+                    UPDATE cash_sessions
+                    SET closed_at=NULL, closing_cash=0, difference=0, income_total=0, expense_total=0
+                    WHERE id=?
+                    """,
+                    (ultima["id"],),
+                )
+                conn.execute("UPDATE payments SET closed=0 WHERE date=?", (date,))
+                conn.execute("UPDATE expenses SET closed=0 WHERE date=?", (date,))
+                conn.execute(
+                    """
+                    INSERT INTO petty_cash_allocations (id, date, amount)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT(date) DO UPDATE SET amount=excluded.amount, updated_at=CURRENT_TIMESTAMP
+                    """,
+                    (now_id("petty"), date, opening_cash),
+                )
+            anotar(user, "CAJA_REABIERTA", f"Reabrio la caja del {date} (estaba cerrada con S/ {contado_antes:.2f} contados)")
+            return send_json(self, {"ok": True, "id": ultima["id"], "date": date})
+
         send_json(self, {"error": "Ruta no encontrada"}, 404)
 
 
