@@ -162,6 +162,10 @@ let paymentSaving = false;
 let rescheduleSaving = false;
 let pendingPaymentContext = null;
 let forcedPaymentHistoryId = "";
+// seleccion del cobro para la que ya se contesto el aviso de deuda
+let deudaAvisadaPara = "";
+// cita a la que vuelve el formulario despues de cobrar una deuda desde el aviso
+let volverAlCobro = "";
 let lastSavedPatientId = "";
 let patientEditingId = "";
 let expandedPatientInfoId = "";
@@ -2029,6 +2033,84 @@ function receivableEntries() {
     .sort((a, b) => `${a.dueDate} ${a.patient?.name || ""}`.localeCompare(`${b.dueDate} ${b.patient?.name || ""}`));
 }
 
+/* Las deudas del paciente elegido que este cobro NO incluye: las de Cuentas
+   por cobrar, menos la que se este cobrando ahora mismo, que es la que marca
+   la lista «Atención pendiente». Cobrando la cita del dia no se descuenta
+   ninguna: ahi la lista no elige deudas. */
+function deudasFueraDeEsteCobro(seleccion) {
+  if (!seleccion || esVentaDeMostrador(seleccion)) return [];
+  const paciente = patientIdFromPaymentSelection(seleccion);
+  const enCobro = String(seleccion).startsWith("appt:") ? "" : String($('#paymentForm select[name="historyId"]')?.value || "");
+  return receivableEntries()
+    .filter((item) => item.entry.patientId === paciente && item.entry.id !== enCobro)
+    .sort((a, b) => String(a.entry.date).localeCompare(String(b.entry.date)));
+}
+
+/* La ventana de aviso de deuda. Salta al elegir al paciente y, si nadie la
+   vio, al guardar. Devuelve lo que se eligio:
+     "cobrar:<id>"  cobrar esa deuda (la trae al formulario)
+     "seguir"       seguir con el cobro que se estaba haciendo
+     "revisar"      (solo al guardar) volver al formulario sin guardar
+   Lleva la clase ui-dialogo para verse como las demas ventanas del sistema. */
+function avisarDeudaDelCobro(seleccion, { alGuardar = false, monto = 0 } = {}) {
+  const deudas = deudasFueraDeEsteCobro(seleccion);
+  if (!deudas.length) return Promise.resolve("seguir");
+  const paciente = patientById(patientIdFromPaymentSelection(seleccion));
+  const total = deudas.reduce((suma, item) => suma + item.balance, 0);
+  const una = deudas.length === 1;
+  const hoy = todayISO();
+  const filas = deudas.map(({ entry, balance, dueDate }) => {
+    const vence = dueDate && dueDate !== entry.date ? ` · ${dueDate < hoy ? "venció" : "vence"} el ${formatDate(dueDate)}` : "";
+    return `<li>
+      <span>${escapeHtml(String(entry.reason || "").trim() || "Atención")}<small>${formatDate(entry.date)}${vence}</small></span>
+      <b>${money(balance)}</b>
+      ${una || alGuardar ? "" : `<button type="button" data-cobrar="${escapeHtml(entry.id)}">Cobrar</button>`}
+    </li>`;
+  }).join("");
+  const nota = alGuardar
+    ? `Este pago de ${money(monto)} no incluye ${una ? "esa deuda, que seguirá pendiente" : "esas deudas, que seguirán pendientes"}.`
+    : `El cobro de hoy no ${una ? "la" : "las"} incluye: se cobra${una ? "" : "n"} aparte.`;
+  const botones = alGuardar
+    ? `<button type="button" class="ghost ui-dialogo-boton" value="revisar">Revisar</button>
+       <button type="button" class="primary ui-dialogo-boton" value="seguir">Guardar este pago</button>`
+    : `<button type="button" class="ghost ui-dialogo-boton" value="seguir">Seguir con este cobro</button>
+       ${una ? `<button type="button" class="primary ui-dialogo-boton" value="cobrar:${escapeHtml(deudas[0].entry.id)}">Cobrar la deuda</button>` : ""}`;
+  return new Promise((resolver) => {
+    const dlg = document.createElement("dialog");
+    dlg.className = "ui-dialogo aviso-deuda";
+    dlg.innerHTML = `
+      <div class="ui-dialogo-caja">
+        <div class="ui-dialogo-cabeza">
+          <span class="ui-dialogo-icono" aria-hidden="true"></span>
+          <h2 class="ui-dialogo-titulo">${una ? "Tiene una deuda pendiente" : `Tiene ${deudas.length} deudas pendientes`}</h2>
+        </div>
+        <p class="ui-dialogo-texto"><strong>${escapeHtml(paciente?.name || "El paciente")}</strong> debe <strong>${money(total)}</strong> en Cuentas por cobrar.</p>
+        <ul class="aviso-deuda-lista">${filas}</ul>
+        <p class="aviso-deuda-nota">${nota}</p>
+        <menu class="ui-dialogo-botones">${botones}</menu>
+      </div>`;
+    let resuelto = false;
+    const terminar = (valor) => {
+      if (resuelto) return;
+      resuelto = true;
+      dlg.close();
+      dlg.remove();
+      resolver(valor);
+    };
+    dlg.addEventListener("click", (event) => {
+      const fila = event.target.closest("[data-cobrar]");
+      if (fila) return terminar(`cobrar:${fila.dataset.cobrar}`);
+      const boton = event.target.closest(".ui-dialogo-boton");
+      if (boton) terminar(boton.value);
+    });
+    // Esc no decide nada por nadie: es «seguir» al elegir y «revisar» al guardar
+    dlg.addEventListener("cancel", (event) => { event.preventDefault(); terminar(alGuardar ? "revisar" : "seguir"); });
+    document.body.appendChild(dlg);
+    dlg.showModal();
+    setTimeout(() => dlg.querySelector(".primary.ui-dialogo-boton, .ui-dialogo-boton")?.focus(), 30);
+  });
+}
+
 function pendingPatientIds() {
   return [...new Set(pendingCashHistories().map((entry) => entry.patientId))];
 }
@@ -3729,7 +3811,10 @@ function renderTreatmentPaymentOptions() {
     if (form?.amount) form.amount.readOnly = false;
     if (form?.amountDue) ponerSaldoBase(form, amount || 0);
     if (form?.date) form.date.value = appointment.date || operatingDate();
-    const precioNuevo = form?.amount && (!Number(form.amount.value || 0) || form.dataset.paymentMode !== "agenda");
+    /* Al pasar de la cita de un paciente a la de otro tambien entra el precio
+       nuevo: antes se quedaba el monto del anterior y habia que corregirlo a
+       mano. El monto escrito se respeta solo mientras siga la misma cita. */
+    const precioNuevo = form?.amount && (!mismaSeleccion || !Number(form.amount.value || 0) || form.dataset.paymentMode !== "agenda");
     if (precioNuevo) form.amount.value = amount || "";
     if (form) {
       form.dataset.paymentMode = "agenda";
@@ -8752,6 +8837,8 @@ async function completePendingPayment(receiptValues = null) {
   const previousAppointmentStatus = appointment?.status || "";
   const finishPaymentUi = () => {
     if (forcedPaymentHistoryId === payment.historyId) forcedPaymentHistoryId = "";
+    // se lee antes de limpiar el formulario, que lo borra
+    const volverA = volverAlCobro;
     form.reset();
     selectedProductSaleItems = [];
     serviciosExtra = [];
@@ -8763,6 +8850,18 @@ async function completePendingPayment(receiptValues = null) {
     $("#receiptIssueDialog")?.close("ok");
     if (currentView === "pagos") renderPayments();
     else render();
+    /* Se cobro una deuda desde el aviso mientras se iba a cobrar la cita del
+       paciente: el formulario vuelve a esa cita, que sigue sin cobrar, en vez
+       de quedarse en el primero de la agenda. No se avisa otra vez de lo que
+       aun deba: lo acaban de ver. */
+    if (volverA && payment.historyId && appointmentFromPaymentSelection(volverA)?.patientId === payment.patientId) {
+      const lista = form.patientId;
+      if (lista && [...lista.options].some((option) => option.value === volverA)) {
+        lista.value = volverA;
+        deudaAvisadaPara = volverA;
+        renderTreatmentPaymentOptions();
+      }
+    }
     restorePaymentButton();
   };
   const applyPaymentLocally = () => {
@@ -13449,6 +13548,21 @@ function bindEvents() {
     const forcedHistory = historyById(forcedPaymentHistoryId);
     if (!forcedHistory || forcedHistory.patientId !== selectedPatient) forcedPaymentHistoryId = "";
     renderTreatmentPaymentOptions();
+    /* El elegido debe algo en Cuentas por cobrar: salta el aviso. Lo que se
+       conteste vale para este cobro -no se vuelve a preguntar al guardar-;
+       con otro paciente, se pregunta de nuevo. */
+    const seleccion = lista.value;
+    deudaAvisadaPara = "";
+    volverAlCobro = "";
+    if (deudasFueraDeEsteCobro(seleccion).length) {
+      avisarDeudaDelCobro(seleccion).then((respuesta) => {
+        if (respuesta.startsWith("cobrar:")) {
+          openPaymentForHistory(respuesta.slice(7));
+          // la cita que se iba a cobrar no se pierde: al guardar la deuda se vuelve a ella
+          if (seleccion.startsWith("appt:")) volverAlCobro = seleccion;
+        } else if (lista.value === seleccion) deudaAvisadaPara = seleccion;
+      });
+    }
   });
   $('#paymentForm select[name="historyId"]').addEventListener("change", () => {
     forcedPaymentHistoryId = "";
@@ -13660,6 +13774,18 @@ function bindEvents() {
       restorePaymentButton();
       return;
     }
+    /* El paciente debe algo en Cuentas por cobrar y este cobro no es esa
+       deuda. Si el aviso ya salto al elegirlo y contestaron «seguir», no se
+       repite; si no lo vio nadie -el paciente llego puesto solo, como el
+       primero de la agenda-, salta ahora, antes de guardar. */
+    if (deudaAvisadaPara !== data.patientId && deudasFueraDeEsteCobro(data.patientId).length) {
+      const respuesta = await avisarDeudaDelCobro(data.patientId, { alGuardar: true, monto: amount });
+      if (respuesta !== "seguir") {
+        restorePaymentButton();
+        return;
+      }
+      deudaAvisadaPara = data.patientId;
+    }
     const splitResult = paymentSplitFromForm(data, amount);
     if (splitResult.error) {
       uiAlert(splitResult.error);
@@ -13714,6 +13840,8 @@ function bindEvents() {
   $("#paymentForm")?.addEventListener("reset", () => {
     const lista = $('#paymentForm select[name="patientId"]');
     if (lista) lista.dataset.mostradorAMano = "";
+    deudaAvisadaPara = "";
+    volverAlCobro = "";
     selectedProductSaleItems = [];
     serviciosExtra = [];
     renderServiciosExtra();
