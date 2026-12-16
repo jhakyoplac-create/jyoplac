@@ -3855,10 +3855,17 @@ class DentalHandler(SimpleHTTPRequestHandler):
             return send_json(self, {"ok": True, "id": item_id})
 
         if parsed.path == "/api/config":
-            user = require_role(self, {"ADMIN", "DOCTOR"})
+            # Los trabajadores (doctor trabajador, caja, recepcion) entran
+            # solo a actualizar la lista de tratamientos y sus precios
+            # (2026-12-16): de lo que manden se toma eso y nada mas.
+            user = require_role(self, {"ADMIN", "DOCTOR", "DOCTOR_ATENCION", "DOCTOR_TRABAJADOR", "RECEPCION"})
             if not user:
                 return
             data = read_json(self)
+            if normalize_role(user["role"]) not in {"ADMIN", "DOCTOR"}:
+                data = {clave: data[clave] for clave in ("services", "servicesCustomized") if clave in data}
+                if "services" not in data:
+                    return send_json(self, {"error": "No tienes permiso para esta accion"}, 403)
             values = {}
             if "generalCashOpening" in data:
                 values["generalCashOpening"] = data["generalCashOpening"]

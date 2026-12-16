@@ -9092,3 +9092,10 @@ dialog.ui-dialogo {
   .aviso-deuda .ui-dialogo-botones { flex-direction: column-reverse; }
   .aviso-deuda .ui-dialogo-boton { flex: 0 0 auto; width: 100%; }
 }
+
+/* Configuracion recortada a los precios (2026-12-16): para quien entra solo a
+   actualizar la lista de servicios y sus precios. Del formulario queda el
+   titulo, la lista, los precios y el boton; lo demas no se muestra. */
+#configuracion.solo-precios > :not(#configForm) { display: none !important; }
+#configuracion.solo-precios #configForm > :not(.panel-head):not(.solo-precios-queda) { display: none !important; }
+#configuracion.solo-precios #configForm .panel-head .top-actions { display: none !important; }

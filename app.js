@@ -3241,8 +3241,20 @@ function currentUser() {
   return state.users.find((user) => user.id === currentUserId && user.active);
 }
 
+/* Los trabajadores -doctor trabajador, caja y recepcion- pueden actualizar
+   los precios (2026-12-16, igual que en EmpresaFacil). Entran a Configuracion,
+   pero ahi ven solo eso: la lista de servicios, sus precios y el boton de
+   guardar. Lo demas -horario, doctores, usuarios, respaldo- sigue siendo del
+   dueno; el servidor tampoco les recibe otra cosa. */
+const ROLES_SOLO_PRECIOS = ["DOCTOR_ATENCION", "DOCTOR_TRABAJADOR", "RECEPCION"];
+
+function soloPreciosEnConfig() {
+  return ROLES_SOLO_PRECIOS.includes(currentUser()?.role);
+}
+
 function hasRoleView(view) {
   const user = currentUser();
+  if (view === "configuracion" && soloPreciosEnConfig()) return true;
   return Boolean(user && (roleViews[user.role] || []).includes(view));
 }
 
@@ -3382,6 +3394,25 @@ function applyAuthState() {
   $(".file-label").hidden = !isAdmin();
   const userAdminPanel = $("#userAdminPanel");
   if (userAdminPanel) userAdminPanel.hidden = !puedeAdministrarUsuarios();
+  /* Quien entra a Configuracion solo por los precios: la hoja se recorta a
+     eso (lo esconde styles.css con esta clase) y el titulo y el boton dicen
+     lo que es. Los campos escondidos no se validan ni se guardan. */
+  const soloPrecios = soloPreciosEnConfig();
+  const hojaConfig = $("#configuracion");
+  if (hojaConfig) {
+    const yaEstaba = hojaConfig.classList.contains("solo-precios");
+    hojaConfig.classList.toggle("solo-precios", soloPrecios);
+    const formConfig = $("#configForm");
+    if (formConfig) {
+      formConfig.noValidate = soloPrecios;
+      const titulo = formConfig.querySelector(".panel-head h2");
+      if (titulo) titulo.textContent = soloPrecios ? "Tratamientos y precios" : "Configuración del consultorio";
+      const guardar = formConfig.querySelector('button[type="submit"]');
+      if (guardar) guardar.textContent = soloPrecios ? "Guardar precios" : "Guardar configuración";
+      // vienen a esto: la lista de precios se les muestra abierta
+      if (soloPrecios && !yaEstaba) formConfig.querySelector(".config-precios")?.setAttribute("open", "");
+    }
+  }
   // el dueno no crea administradores: la opcion solo la ve el administrador
   const opcionAdmin = $('#userForm select[name="role"] option[value="ADMIN"]');
   if (opcionAdmin) opcionAdmin.hidden = !isAdmin();
@@ -14262,7 +14293,10 @@ function bindEvents() {
   });
   $("#configForm").addEventListener("submit", async (event) => {
     event.preventDefault();
-    if (!puedeConfigurar()) {
+    /* Quien entra solo por los precios guarda la lista de servicios y sus
+       precios; el resto de la configuracion no lo ve y aqui no se toca. */
+    const soloPrecios = soloPreciosEnConfig();
+    if (!puedeConfigurar() && !soloPrecios) {
       uiAlert("Solo el administrador o el doctor pueden cambiar la configuración.");
       return;
     }
@@ -14286,7 +14320,7 @@ function bindEvents() {
         active: true
       };
     });
-    state.config = {
+    state.config = soloPrecios ? { ...state.config, servicesCustomized: true } : {
       ...state.config,
       clinicName: data.clinicName,
       issuerAddress: String(data.issuerAddress || "").trim(),
@@ -14306,7 +14340,8 @@ function bindEvents() {
       servicesCustomized: true
     };
     try {
-      await saveConfigApi({
+      // solo precios: al servidor va unicamente la lista, que es lo unico que les recibe
+      await saveConfigApi(soloPrecios ? { services: state.services, servicesCustomized: true } : {
         clinicName: state.config.clinicName,
         issuerAddress: state.config.issuerAddress,
         issuerRuc: state.config.issuerRuc,

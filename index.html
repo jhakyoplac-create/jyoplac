@@ -15,7 +15,7 @@
     <link rel="apple-touch-icon" href="assets/app-icon-cm-apple-180.png" />
     <link rel="icon" href="assets/favicon.ico" sizes="any" />
     <link rel="icon" href="assets/logo.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="styles.css?v=20261216-aviso-deuda" />
+    <link rel="stylesheet" href="styles.css?v=20261216-solo-precios" />
     <link rel="stylesheet" href="odontograma.css?v=20261010-color-al-lado-del-tipo" />
   </head>
   <body class="locked">
@@ -1154,14 +1154,14 @@
           </div>
           <label>Doctores separados por coma<input name="doctors" /></label>
           <label>Unidades separadas por coma<input name="units" /></label>
-          <label>Servicios separados por coma<textarea name="services" rows="4"></textarea></label>
-          <details class="plan-catalogo config-precios">
+          <label class="solo-precios-queda">Servicios separados por coma<textarea name="services" rows="4"></textarea></label>
+          <details class="plan-catalogo config-precios solo-precios-queda">
             <summary>Precios de los tratamientos</summary>
             <p class="muted">Cada consultorio pone lo que cobra. Este precio entra solo en el presupuesto y en la agenda.</p>
             <div id="configPreciosAviso" class="config-precios-aviso" hidden></div>
             <div id="configPreciosLista"></div>
           </details>
-          <button class="primary" type="submit">Guardar configuración</button>
+          <button class="primary solo-precios-queda" type="submit">Guardar configuración</button>
         </form>
         <!-- El respaldo del consultorio en su Google Drive: un desplegable.
              Nace oculto: solo lo ve el administrador. -->
@@ -1475,6 +1475,6 @@
     <script src="fotos.js?v=20261116-respaldo-y-pdf"></script>
     <script src="respaldo-drive.js?v=20261116-respaldo-y-pdf"></script>
     <script src="precios-odontograma.js?v=20261115-precios-elegir"></script>
-    <script src="app.js?v=20261216-aviso-deuda"></script>
+    <script src="app.js?v=20261216-solo-precios"></script>
   </body>
 </html>
