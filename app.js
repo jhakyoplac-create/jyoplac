@@ -5033,8 +5033,42 @@ function findAppointmentConflict(candidate) {
   return null;
 }
 
+/* Cumpleaños de hoy en el Inicio, debajo de las alertas (2026-12-19, igual
+   que en EmpresaFacil). Se compara solo mes y dia. Al nacido un 29 de febrero
+   se le muestra el 28 en los años que no son bisiestos, que si no solo saldria
+   una vez cada cuatro años. Quien nacio hoy mismo no cumple nada todavia. De
+   la fecha se toman los diez primeros caracteres por si el servidor la manda
+   con hora. */
+function pacientesDeCumpleanios(fecha = todayISO()) {
+  const [anio, mes, dia] = String(fecha).split("-").map(Number);
+  const bisiesto = (anio % 4 === 0 && anio % 100 !== 0) || anio % 400 === 0;
+  return state.patients
+    .filter((patient) => {
+      const nacimiento = String(patient?.birthDate || "").slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(nacimiento) || nacimiento >= fecha) return false;
+      const suMes = Number(nacimiento.slice(5, 7));
+      const suDia = Number(nacimiento.slice(8, 10));
+      if (suMes === mes && suDia === dia) return true;
+      return !bisiesto && suMes === 2 && suDia === 29 && mes === 2 && dia === 28;
+    })
+    .sort((a, b) => String(a.name || "").localeCompare(String(b.name || ""), "es"));
+}
+
+/* Van en su propio bloque dentro del panel de Alertas, debajo de la lista y
+   solo con el nombre: asi lo pidio el usuario, con el aspecto de una alerta
+   pero sin mezclarlos con ellas. */
+function renderCumpleanios(today) {
+  const lista = $("#birthdayList");
+  if (!lista) return;
+  const cumplen = pacientesDeCumpleanios(today);
+  lista.innerHTML = cumplen.length
+    ? cumplen.map((patient) => `<div class="appointment-card"><strong>${escapeHtml(patient.name)}</strong></div>`).join("")
+    : `<p class="muted">Hoy ningún paciente cumple años.</p>`;
+}
+
 function renderDashboard() {
   const today = todayISO();
+  renderCumpleanios(today);
   const appointmentsToday = state.appointments.filter((appointment) => appointment.date === today);
   const cashToday = state.payments.filter((payment) => payment.date === today).reduce((sum, payment) => sum + Number(payment.amount || 0), 0);
   const totalDebtValue = state.patients.reduce((sum, patient) => sum + patientDebt(patient.id), 0);

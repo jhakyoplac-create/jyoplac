@@ -9099,3 +9099,9 @@ dialog.ui-dialogo {
 #configuracion.solo-precios > :not(#configForm) { display: none !important; }
 #configuracion.solo-precios #configForm > :not(.panel-head):not(.solo-precios-queda) { display: none !important; }
 #configuracion.solo-precios #configForm .panel-head .top-actions { display: none !important; }
+
+/* Cumpleaños de hoy (Inicio): bloque dentro del panel de Alertas, debajo de
+   la lista. Solo hace falta separarlo de la ultima alerta. */
+.cumple-bloque {
+  margin-top: 22px;
+}
