@@ -15,7 +15,7 @@
     <link rel="apple-touch-icon" href="assets/app-icon-cm-apple-180.png" />
     <link rel="icon" href="assets/favicon.ico" sizes="any" />
     <link rel="icon" href="assets/logo.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="styles.css?v=20261219-cumpleanos" />
+    <link rel="stylesheet" href="styles.css?v=20261222-tipo-de-gasto" />
     <link rel="stylesheet" href="odontograma.css?v=20261010-color-al-lado-del-tipo" />
   </head>
   <body class="locked">
@@ -1013,7 +1013,7 @@
             <div id="monthlyCareChart" class="mini-chart"></div>
           </section>
           <section class="panel">
-            <div class="panel-head"><h2>Mes a mes</h2></div>
+            <div class="panel-head"><h2>Mes a mes</h2><button class="open-mini-modal" id="openMesAMesBtn" type="button" aria-label="Ver todos los meses en un gráfico" title="Ver todos los meses en un gráfico">↗</button></div>
             <div id="monthCompareReport" class="table-wrap"></div>
           </section>
           <section class="panel semana-compara-panel" id="semanaComparaPanel" hidden>
@@ -1311,6 +1311,7 @@
         </div>
         <label>Fecha<input name="date" type="date" required /></label>
         <label>Detalle<textarea name="detail" rows="3" required placeholder="Compra de productos, implementos, movilidad, etc."></textarea></label>
+        <label>¿En qué se fue?<select name="tipo" required></select><small class="muted tipo-gasto-pista" id="expenseTipoHint"></small></label>
         <label>Monto S/<input name="amount" type="number" min="0" step="0.01" required /></label>
         <label>Método<select name="method"></select></label>
         <label>Origen del dinero<select name="source"></select></label>
@@ -1353,6 +1354,19 @@
           <button class="primary" id="saveMixedPaymentBtn" type="button">Aplicar</button>
         </menu>
       </form>
+    </dialog>
+
+    <dialog id="mesAMesDialog">
+      <div class="form modal-form wide-modal year-chart-modal">
+        <div class="panel-head year-chart-head">
+          <h2>Mes a mes | todos los meses</h2>
+          <div class="year-chart-actions">
+            <select id="mesAMesIndicador" aria-label="Qué mostrar en el gráfico"></select>
+            <button class="icon" data-close-dialog="mesAMesDialog" type="button" aria-label="Cerrar">x</button>
+          </div>
+        </div>
+        <div id="mesAMesBody"></div>
+      </div>
     </dialog>
 
     <dialog id="yearChartDialog">
@@ -1481,6 +1495,6 @@
     <script src="fotos.js?v=20261116-respaldo-y-pdf"></script>
     <script src="respaldo-drive.js?v=20261116-respaldo-y-pdf"></script>
     <script src="precios-odontograma.js?v=20261115-precios-elegir"></script>
-    <script src="app.js?v=20261219-cumpleanos"></script>
+    <script src="app.js?v=20261222-tipo-de-gasto"></script>
   </body>
 </html>

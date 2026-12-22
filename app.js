@@ -812,6 +812,8 @@ function mapApiExpense(row) {
     category: row.category || "",
     person: row.person || "",
     type: row.type || "",
+    // en que se fue («¿En qué se fue?»); vacio = sin clasificar
+    tipo: row.tipo || "",
     closed: Boolean(row.closed),
     // cuando se registro: de ahi se cuentan los dias para poder corregirlo
     createdAt: (row.created_at || row.createdAt || "").slice(0, 10)
@@ -1278,6 +1280,10 @@ function shouldFastRefreshCriticalApi() {
   if (document.hidden) return false;
   if (!["pagos", "caja-general", "agenda"].includes(currentView)) return false;
   if ($("dialog[open]")) return false;
+  /* El desplegable «En qué se fue» de un egreso vive dentro de la lista que
+     este refresco redibuja cada pocos segundos: con el abierto, redibujarla
+     lo cerraria a media eleccion. */
+  if (document.activeElement?.matches?.("select[data-tipo-expense]")) return false;
   return !focoEnCapturaDeDatos({ incluirSelect: false });
 }
 
@@ -1517,7 +1523,10 @@ async function saveInventoryMovementApi(movement) {
 
 async function saveExpenseApi(expense) {
   if (!API_ENABLED || !apiToken) return;
-  const result = await apiFetch("/api/expenses", { method: "POST", body: JSON.stringify(expense) });
+  /* Sin tipo no se manda la clave: asi el servidor conserva el que el egreso
+     ya tuviera (otro equipo pudo clasificarlo mientras tanto). */
+  const { tipo, ...resto } = expense;
+  const result = await apiFetch("/api/expenses", { method: "POST", body: JSON.stringify(tipo ? expense : resto) });
   if (result.id) expense.id = result.id;
 }
 
@@ -2464,6 +2473,145 @@ function expenseBelongsToGeneralCashView(expense) {
    cuadra al final del mes contra lo que realmente entro a la cuenta. */
 function isCardFee(expense) {
   return expense.category === "COMISION_TARJETA";
+}
+
+/* ---------- En que se fue la plata («¿En qué se fue?») ----------
+   Antes el egreso solo tenia un detalle libre y Reportes juntaba todo en tres
+   bolsas: no se podia saber cuanto se va en materiales y cuanto en el local.
+   Son los mismos tipos del dental de EmpresaFacil (Aurea), en el idioma del
+   consultorio; el dueno pidio que CM funcione igual (2026-12-22).
+
+   El retiro del dueno va aparte a proposito: no es un gasto del negocio. */
+const TIPOS_DE_GASTO = [
+  { id: "MATERIALES", nombre: "Materiales e insumos", ejemplo: "resinas, anestesia, guantes, brackets", color: "#2a78d6" },
+  { id: "LABORATORIO", nombre: "Laboratorio", ejemplo: "coronas, prótesis, alineadores", color: "#eb6834" },
+  { id: "PERSONAL", nombre: "Personal y honorarios", ejemplo: "asistenta, doctor por porcentaje, limpieza", color: "#1baf7a" },
+  { id: "LOCAL", nombre: "Local (alquiler)", ejemplo: "alquiler, vigilancia, arreglos del local", color: "#eda100" },
+  { id: "SERVICIOS", nombre: "Servicios (luz, agua, internet)", ejemplo: "luz, agua, internet, teléfono, gas", color: "#0ea5b7" },
+  { id: "PUBLICIDAD", nombre: "Publicidad", ejemplo: "anuncios en Facebook e Instagram, volantes, letrero", color: "#d946a8" },
+  { id: "IMPUESTOS", nombre: "Impuestos", ejemplo: "SUNAT, renta, IGV, arbitrios, licencia municipal", color: "#b45309" },
+  { id: "RESIDUOS_SOLIDOS", nombre: "Residuos sólidos", ejemplo: "recojo de residuos biocontaminados", color: "#65a30d" },
+  { id: "EQUIPOS", nombre: "Equipos y mantenimiento", ejemplo: "compra o reparación de equipos, muebles", color: "#e87ba4" },
+  { id: "OFICINA", nombre: "Oficina y otros", ejemplo: "comisión del POS, contador, movilidad, útiles", color: "#6250d6" },
+  { id: "RETIRO", nombre: "Retiro del dueño", ejemplo: "plata que se lleva el dueño, gastos personales", color: "#8a8f98" }
+];
+
+function tipoDeGastoPorId(id) {
+  return TIPOS_DE_GASTO.find((tipo) => tipo.id === id) || null;
+}
+
+/* Palabras que delatan el tipo. Se comparan sin tildes y por el comienzo de
+   cada palabra, asi "guantes" y "guante" son lo mismo. Los tipos mas
+   especificos van primero. */
+const PISTAS_DE_GASTO = [
+  ["LABORATORIO", ["laboratorio", "lab", "corona", "protesis", "alineador", "puente", "placa", "ferula", "carilla", "incrustacion", "tecnico dental"]],
+  ["EQUIPOS", ["equipo", "compresor", "autoclave", "sillon", "unidad dental", "lampara", "rayos", "radiograf", "reparacion", "tecnico", "mueble", "computadora", "laptop", "tablet", "impresora", "ventilador", "pieza de mano", "micromotor", "turbina", "escaner", "mantenimiento"]],
+  ["RESIDUOS_SOLIDOS", ["residuo", "residuos", "basura", "biocontaminado", "recojo"]],
+  ["PUBLICIDAD", ["publicidad", "facebook", "instagram", "tiktok", "meta", "anuncio", "volante", "letrero", "marketing", "promocion"]],
+  ["IMPUESTOS", ["sunat", "impuesto", "igv", "renta", "arbitrios", "predial", "licencia", "municipalidad", "tributo"]],
+  ["SERVICIOS", ["luz", "electricidad", "energia", "agua", "internet", "telefono", "linea", "celular", "wifi", "cable", "directv", "gas", "recibo"]],
+  ["OFICINA", ["banco", "pos", "niubiz", "izipay", "culqi", "comision", "contador", "contabilidad", "notaria", "seguro", "software", "empresafacil", "movilidad", "taxi", "pasaje", "gasolina", "utiles", "papel", "tinta", "tarjetas"]],
+  ["LOCAL", ["alquiler", "arrendamiento", "vigilancia", "local", "limpieza del local"]],
+  ["RETIRO", ["retiro", "dueno", "duena", "propietario", "familia", "casa", "gasto personal", "uso personal", "prestamo"]],
+  ["PERSONAL", ["sueldo", "asistenta", "asistente", "doctor", "doctora", "dra", "dr", "honorario", "limpieza", "planilla", "gratificacion", "adelanto", "personal", "recepcionista"]],
+  ["MATERIALES", ["resina", "anestesia", "guante", "mascarilla", "bracket", "insumo", "material", "ionomero", "composite", "aguja", "carpule", "algodon", "gasa", "eyector", "fresa", "lima", "cemento", "acido", "adhesivo", "alginato", "yeso", "silicona", "hilo", "dique", "sutura", "lidocaina", "articaina", "implante", "deposito dental", "dental", "campo", "babero", "fluor", "sellante", "blanqueamiento", "gel"]]
+];
+
+function textoLlanoDeGasto(texto) {
+  return String(texto || "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9ñ ]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function tienePistaDeGasto(llano, pista) {
+  if (pista.includes(" ")) return llano.includes(pista);
+  const palabras = llano.split(" ");
+  if (pista.length <= 3) return palabras.includes(pista);
+  return palabras.some((palabra) => palabra.startsWith(pista));
+}
+
+function tipoDeGastoPorPistas(llano) {
+  for (const [id, pistas] of PISTAS_DE_GASTO) {
+    if (pistas.some((pista) => tienePistaDeGasto(llano, pista))) return id;
+  }
+  return "";
+}
+
+/* Primero la memoria: si ya se anoto un egreso con el mismo detalle y se le
+   puso tipo, es ese. Despues las pistas. Si nada encaja devuelve "" y la
+   persona elige. */
+function sugerirTipoDeGasto(detalle) {
+  const llano = textoLlanoDeGasto(detalle);
+  if (!llano) return "";
+  const recordado = [...state.expenses].reverse().find((expense) => expense.tipo && textoLlanoDeGasto(expense.detail) === llano);
+  if (recordado) return recordado.tipo;
+  return tipoDeGastoPorPistas(llano);
+}
+
+/* Un pago a terceros anotado como «Otro» no dice en que se fue: el tipo sale
+   de lo que dicen el detalle y la persona, y lo que no se reconoce queda «Sin
+   clasificar» para que alguien lo elija. «Retiro del dueno» no se adivina
+   nunca: no entra al total de gastos, y una suposicion no puede mover el
+   total. */
+function esPagoSinTipo(expense) {
+  return Boolean(expense)
+    && expense.category === "PERSONAL_TERCERO"
+    && String(expense.type || "OTRO").toUpperCase() === "OTRO"
+    && !tipoDeGastoPorId(expense.tipo);
+}
+
+function tipoDelPagoSinTipo(expense) {
+  const tipo = tipoDeGastoPorPistas(textoLlanoDeGasto(`${expense.person || ""} ${expense.detail || ""}`));
+  return tipo === "RETIRO" ? "" : tipo;
+}
+
+/* El tipo efectivo de cualquier egreso. Los pagos a personal y terceros ya
+   dicen a quien se le pago, y de ahi sale el tipo sin preguntar de nuevo; la
+   comision del POS es de oficina. Los movimientos de utilidad no son gasto de
+   la operacion y devuelven null para quedar fuera. "" es «Sin clasificar». */
+function tipoDeGasto(expense) {
+  if (!expense) return null;
+  if (isUtilityContribution(expense) || isUtilityPurchase(expense)) return null;
+  if (expense.tipo && tipoDeGastoPorId(expense.tipo)) return expense.tipo;
+  if (isCardFee(expense)) return "OFICINA";
+  if (expense.category === "PERSONAL_TERCERO") {
+    const quien = String(expense.type || "OTRO").toUpperCase();
+    if (quien === "CONTADOR") return "OFICINA";
+    if (["LABORATORIO", "MATERIALES", "PUBLICIDAD", "SERVICIOS", "RESIDUOS_SOLIDOS", "IMPUESTOS"].includes(quien)) return quien;
+    if (esPagoSinTipo(expense)) return tipoDelPagoSinTipo(expense);
+    return "PERSONAL";
+  }
+  return "";
+}
+
+function selectorDeTipoDeGasto(expense, elegido = "") {
+  return `<select class="tipo-gasto-select" data-tipo-expense="${escapeHtml(expense.id)}" aria-label="En qué se fue este egreso">
+    <option value="">Sin clasificar</option>
+    ${TIPOS_DE_GASTO.map((tipo) => `<option value="${tipo.id}"${tipo.id === elegido ? " selected" : ""}>${escapeHtml(tipo.nombre)}</option>`).join("")}
+  </select>`;
+}
+
+/* La celda «En qué se fue» de las listas. Sin tipo sale el desplegable para
+   elegirlo; el tipo que el sistema supuso de un pago «Otro» sale en el
+   desplegable ya elegido, para poder corregirlo; lo demas, como etiqueta. */
+function celdaDelTipoDeGasto(expense) {
+  const tipo = tipoDeGasto(expense);
+  if (tipo === null) return "";
+  if (tipo === "") return canManageExpenses() ? selectorDeTipoDeGasto(expense) : `<span class="muted">Sin clasificar</span>`;
+  if (esPagoSinTipo(expense) && canManageExpenses()) return selectorDeTipoDeGasto(expense, tipo);
+  const info = tipoDeGastoPorId(tipo);
+  return `<span class="tipo-gasto-chip"><i style="background:${info.color}"></i>${escapeHtml(info.nombre)}</span>`;
+}
+
+/* Clasificar un egreso ya anotado. Solo cambia la etiqueta: no toca monto,
+   fecha ni caja, por eso no importa si el dia ya se cerro. */
+async function clasificarEgresoApi(id, tipo) {
+  if (!API_ENABLED || !apiToken) return;
+  await apiFetch("/api/expenses", { method: "POST", body: JSON.stringify({ id, clasificar: true, tipo }) });
 }
 
 function cardChargedForMonth(month) {
@@ -9199,6 +9347,7 @@ function renderExpenses(cashDate = cashViewDate()) {
   if (expensesHeader) {
     expensesHeader.innerHTML = `
       <th>Detalle</th>
+      <th>En qué se fue</th>
       <th>Método</th>
       <th>Origen</th>
       <th>Monto</th>
@@ -9217,12 +9366,13 @@ function renderExpenses(cashDate = cashViewDate()) {
     .filter((expense) => !expenseBelongsToGeneralCashView(expense))
     .map((expense) => `<tr>
     <td>${escapeHtml(expense.detail)}<br><span class="muted">${escapeHtml(expense.receipt || "")}</span></td>
+    <td>${celdaDelTipoDeGasto(expense)}</td>
     <td>${escapeHtml(expense.method)}</td>
     <td>${escapeHtml(sourceLabel(expense))}</td>
     <td><strong>${money(expense.amount)}</strong></td>
     ${isAdmin() ? `<td class="row-actions"><button class="small-btn danger-btn" data-delete-expense="${expense.id}">Eliminar</button></td>` : ""}
   </tr>`);
-  expensesTable.innerHTML = rows.join("") || `<tr><td colspan="${isAdmin() ? 5 : 4}">No hay egresos registrados en esta fecha.</td></tr>`;
+  expensesTable.innerHTML = rows.join("") || `<tr><td colspan="${isAdmin() ? 6 : 5}">No hay egresos registrados en esta fecha.</td></tr>`;
 }
 
 function toggleCashLockedState(isOpen) {
@@ -10467,6 +10617,274 @@ function renderSemanaASemana(mes, mesAnterior, oculto) {
   <p class="muted semana-compara-nota">Semana ${semana}: ${escapeHtml(tramo(semanas[semana - 1], mes))}, contra ${escapeHtml(tramo(semanasAnteriores[semana - 1], mesAnterior))}. ${nota}</p>`;
 }
 
+
+/* ---------- «Mes a mes» detallado por tipo de gasto ----------
+   Las filas del cuadro de Reportes (dos meses) y de la ventana de todos los
+   meses. Los gastos salen cada uno en su tipo -materiales, laboratorio,
+   personal, local...- en vez de las tres bolsas de antes («Gastos compras»,
+   «Compras con utilidad», «Pagos a terceros»), que juntaban todo y no decian
+   en que se iba la plata. Solo se listan los tipos con movimiento en alguno
+   de los meses pedidos. El retiro del dueno y las compras con utilidad van
+   despues del total: no son gasto de la operacion. Igual que en Aurea. */
+const COLOR_SIN_CLASIFICAR_MES_A_MES = "#b0a99a";
+const COLOR_DEL_TOTAL_MES_A_MES = "#c2553f";
+const COLOR_CON_UTILIDAD_MES_A_MES = "#4b5563";
+
+function gastosPorTipoDelMes(month) {
+  const montos = {};
+  let sinClasificar = 0;
+  state.expenses
+    .filter((expense) => String(expense.date || "").startsWith(month))
+    .forEach((expense) => {
+      const tipo = tipoDeGasto(expense);
+      if (tipo === null) return;
+      const monto = Number(expense.amount || 0);
+      if (tipo === "") sinClasificar += monto;
+      else montos[tipo] = (montos[tipo] || 0) + monto;
+    });
+  return { montos, sinClasificar };
+}
+
+function filasDeMesAMes(meses) {
+  const redondo = (valor) => Math.round(Number(valor || 0) * 100) / 100;
+  const hayMovimiento = (valores) => valores.some((valor) => Math.abs(valor) > 0.004);
+  const metricas = meses.map((month) => reportMetrics(month));
+  const fila = (id, nombre, valores, extra = {}) => ({ id, nombre, valores: valores.map(redondo), dinero: true, suma: true, ...extra });
+  const filas = [fila("ingresos", "Ingresos", metricas.map((metrica) => metrica.income))];
+
+  const gastos = meses.map(gastosPorTipoDelMes);
+  TIPOS_DE_GASTO.filter((tipo) => tipo.id !== "RETIRO").forEach((tipo) => {
+    const valores = gastos.map((gasto) => gasto.montos[tipo.id] || 0);
+    if (hayMovimiento(valores)) filas.push(fila(`tipo-${tipo.id}`, tipo.nombre, valores, { gasto: true, color: tipo.color }));
+  });
+  const sinClasificar = gastos.map((gasto) => gasto.sinClasificar);
+  if (hayMovimiento(sinClasificar)) filas.push(fila("tipo-sin-clasificar", "Sin clasificar", sinClasificar, { gasto: true, color: COLOR_SIN_CLASIFICAR_MES_A_MES }));
+  const total = gastos.map((gasto) =>
+    Object.entries(gasto.montos).reduce((suma, [id, monto]) => suma + (id === "RETIRO" ? 0 : monto), 0) + gasto.sinClasificar);
+  filas.push(fila("gastos", "Total de gastos", total, { gasto: true, total: true, color: COLOR_DEL_TOTAL_MES_A_MES }));
+  const retiro = gastos.map((gasto) => gasto.montos.RETIRO || 0);
+  if (hayMovimiento(retiro)) filas.push(fila("tipo-RETIRO", "Retiro del dueño", retiro, { gasto: true, color: tipoDeGastoPorId("RETIRO").color }));
+  const conUtilidad = metricas.map((metrica) => metrica.utilityPurchases);
+  if (hayMovimiento(conUtilidad)) filas.push(fila("utilidad", "Compras con utilidad", conUtilidad, { gasto: true, color: COLOR_CON_UTILIDAD_MES_A_MES }));
+
+  filas.push(
+    { id: "nuevos", nombre: "Pacientes nuevos", valores: metricas.map((metrica) => metrica.newPatients.length), dinero: false, suma: true },
+    { id: "atendidos", nombre: "Pacientes atendidos", valores: metricas.map((metrica) => metrica.attended), dinero: false, suma: true },
+    // la misma persona con cita en dos meses se contaria dos veces: sin total
+    { id: "con-cita", nombre: "Pacientes con cita", valores: metricas.map((metrica) => metrica.patientsSeen), dinero: false, suma: false }
+  );
+  return filas;
+}
+
+/* El punto de color junto al nombre de la fila. Las filas sin color propio
+   (los ingresos) llevan el del sistema; `vacio` deja el hueco para que los
+   nombres queden alineados. */
+function puntoDeFilaMesAMes(fila, { vacio = false } = {}) {
+  if (vacio) return `<span class="mes-a-mes-punto vacio"></span>`;
+  return `<span class="mes-a-mes-punto"${fila.color ? ` style="background:${escapeHtml(fila.color)}"` : ""}></span>`;
+}
+
+/* Del primer mes con cobros, egresos o citas hasta el mes en curso, con tope
+   de 24: mas meses ya no se leen en una linea. Siempre al menos dos, porque
+   con un solo punto no hay linea. */
+const MAXIMO_DE_MESES_MES_A_MES = 24;
+
+function mesesHastaHoyParaMesAMes() {
+  const actual = todayISO().slice(0, 7);
+  const esMes = (texto) => /^\d{4}-\d{2}$/.test(texto);
+  let primero = actual;
+  [state.payments, state.expenses, state.appointments].forEach((lista) => {
+    (lista || []).forEach((item) => {
+      const mes = String(item?.date || "").slice(0, 7);
+      if (esMes(mes) && mes < primero) primero = mes;
+    });
+  });
+  const meses = [];
+  let [anio, mes] = actual.split("-").map(Number);
+  while (meses.length < MAXIMO_DE_MESES_MES_A_MES) {
+    const texto = `${anio}-${String(mes).padStart(2, "0")}`;
+    meses.unshift(texto);
+    if (texto <= primero && meses.length >= 2) break;
+    mes -= 1;
+    if (mes === 0) { mes = 12; anio -= 1; }
+  }
+  return meses;
+}
+
+/* Una curva suave que pasa por todos los puntos sin pasarse de ellos: entre
+   dos meses iguales se queda plana y el cero se queda en cero (Fritsch-Carlson). */
+function curvaSuaveMesAMes(puntos) {
+  const n = puntos.length;
+  if (n < 2) return n ? `M${puntos[0][0]},${puntos[0][1]}` : "";
+  const d = puntos.slice(1).map((punto, i) => (punto[1] - puntos[i][1]) / (punto[0] - puntos[i][0]));
+  const m = puntos.map((_, i) => {
+    if (i === 0) return d[0];
+    if (i === n - 1) return d[n - 2];
+    if (d[i - 1] * d[i] <= 0) return 0;
+    const medio = (d[i - 1] + d[i]) / 2;
+    const limite = 3 * Math.min(Math.abs(d[i - 1]), Math.abs(d[i]));
+    return Math.sign(medio) * Math.min(Math.abs(medio), limite);
+  });
+  let ruta = `M${puntos[0][0]},${puntos[0][1]}`;
+  for (let i = 0; i < n - 1; i += 1) {
+    const dx = (puntos[i + 1][0] - puntos[i][0]) / 3;
+    ruta += ` C${puntos[i][0] + dx},${puntos[i][1] + m[i] * dx} ${puntos[i + 1][0] - dx},${puntos[i + 1][1] - m[i + 1] * dx} ${puntos[i + 1][0]},${puntos[i + 1][1]}`;
+  }
+  return ruta;
+}
+
+const mesCortoMesAMes = (month) => `${MESES_CORTOS[Number(month.slice(5, 7)) - 1]} ${month.slice(2, 4)}`;
+const enteroMesAMes = (valor) => Math.round(Number(valor || 0)).toLocaleString("es-PE");
+
+function graficoDeLineasMesAMes(meses, series) {
+  const width = 900;
+  const height = 280;
+  const padL = 62;
+  const padR = 28;
+  const padTop = 28;
+  const padBottom = 36;
+  const base = height - padBottom;
+  const tope = Math.max(1, ...series.flatMap((serie) => serie.valores));
+  const pasoRedondo = (minimo) => {
+    if (minimo <= 1) return 1;
+    const magnitud = 10 ** Math.floor(Math.log10(minimo));
+    return [1, 2, 5, 10].map((factor) => factor * magnitud).find((paso) => paso >= minimo);
+  };
+  const paso = pasoRedondo(tope / 4);
+  const max = tope * 1.1;
+  const x = (index) => padL + (index * (width - padL - padR)) / Math.max(1, meses.length - 1);
+  const y = (valor) => base - (valor / max) * (base - padTop);
+  const rayas = [];
+  for (let valor = 0; valor <= tope * 1.001; valor += paso) rayas.push(valor);
+  const cuadricula = rayas.map((valor) =>
+    `<line x1="${padL}" y1="${y(valor)}" x2="${width - padR}" y2="${y(valor)}" class="chart-grid"></line>
+     <text x="${padL - 8}" y="${y(valor) + 4}" text-anchor="end" class="chart-eje">${enteroMesAMes(valor)}</text>`).join("");
+  // con muchos meses las etiquetas de abajo se pisan: se salta de a dos o de a tres
+  const salto = Math.ceil(meses.length / 13);
+  const etiquetasDeMes = meses.map((month, index) =>
+    ((meses.length - 1 - index) % salto === 0 ? `<text x="${x(index)}" y="${height - 10}" text-anchor="middle">${mesCortoMesAMes(month)}</text>` : "")).join("");
+  /* El monto de cada punto, con el color de su linea. Cuando varios gastos
+     del mismo mes quedan a la misma altura se apilan uno debajo del otro en
+     vez de montarse. Un cero no se escribe, salvo en la primera linea. Con
+     mas de trece meses no se escribe ninguno: no entrarian. */
+  const principal = series[0];
+  const ALTO_DE_RENGLON = 12;
+  const numeros = meses.length > 13 ? "" : meses.map((_, index) => {
+    const delMes = series
+      .filter((serie) => serie === principal || serie.valores[index] > 0)
+      .map((serie) => ({ valor: serie.valores[index], color: serie.color, fina: serie !== principal, alto: y(serie.valores[index]) - 9 }))
+      .sort((a, b) => a.alto - b.alto);
+    delMes.forEach((numero, orden) => {
+      const minimo = orden === 0 ? 14 : delMes[orden - 1].alto + ALTO_DE_RENGLON;
+      if (numero.alto < minimo) numero.alto = minimo;
+    });
+    for (let orden = delMes.length - 1; orden >= 0; orden -= 1) {
+      const maximo = orden === delMes.length - 1 ? base - 4 : delMes[orden + 1].alto - ALTO_DE_RENGLON;
+      if (delMes[orden].alto > maximo) delMes[orden].alto = maximo;
+    }
+    return delMes.map((numero) =>
+      `<text x="${x(index)}" y="${numero.alto}" text-anchor="middle" class="chart-value${numero.fina ? " chart-value-fina" : ""}"${numero.color ? ` style="fill:${escapeHtml(numero.color)}"` : ""}>${enteroMesAMes(numero.valor)}</text>`).join("");
+  }).join("");
+  const ruta = (serie) => curvaSuaveMesAMes(serie.valores.map((valor, index) => [x(index), y(valor)]));
+  const area = `${ruta(principal)} L${x(meses.length - 1)},${base} L${padL},${base} Z`;
+  const colorDelArea = principal.color ? escapeHtml(principal.color) : "currentColor";
+  // la primera linea es la gruesa, con su area; las demas van finas
+  const lineas = [...series].reverse().map((serie) => {
+    const gruesa = serie === principal;
+    return `<path d="${ruta(serie)}" class="${gruesa ? "chart-line" : "chart-line-fina"}" fill="none"${serie.color ? ` style="stroke:${escapeHtml(serie.color)}"` : ""}></path>`;
+  }).join("");
+  const puntos = [...series].reverse().map((serie) => serie.valores.map((valor, index) =>
+    `<circle cx="${x(index)}" cy="${y(valor)}" r="${serie === principal ? 4.5 : 3.2}"${serie === principal ? "" : ` class="chart-punto-fino"`}${serie.color ? ` style="fill:${escapeHtml(serie.color)}"` : ""}></circle>`).join("")).join("");
+  return `<svg class="report-line-chart mes-a-mes-chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeHtml(series.map((serie) => serie.nombre).join(", "))}, mes a mes">
+      <defs>
+        <linearGradient id="mesAMesArea" x1="0" x2="0" y1="0" y2="1">
+          <stop offset="0%" stop-color="${colorDelArea}" stop-opacity="0.16"></stop>
+          <stop offset="100%" stop-color="${colorDelArea}" stop-opacity="0.01"></stop>
+        </linearGradient>
+      </defs>
+      ${cuadricula}
+      <path d="${area}" fill="url(#mesAMesArea)" stroke="none"></path>
+      ${lineas}
+      ${puntos}
+      ${etiquetasDeMes}
+      ${numeros}
+    </svg>`;
+}
+
+/* La ventana de «Mes a mes» (icono del panel): todos los meses en un grafico
+   de lineas y una tabla. Arranca con los ingresos y una linea por cada gasto;
+   con la lista de arriba -o tocando una fila- se ve un solo indicador, o los
+   ingresos contra el total de gastos. */
+const MES_A_MES_DETALLE = "";
+const MES_A_MES_TOTALES = "totales";
+
+function renderGraficoMesAMes(elegido) {
+  const cuerpo = $("#mesAMesBody");
+  const lista = $("#mesAMesIndicador");
+  if (!cuerpo || !lista) return;
+  const meses = mesesHastaHoyParaMesAMes();
+  const filas = filasDeMesAMes(meses);
+  let indicador = elegido === undefined ? lista.value : elegido;
+  if (indicador !== MES_A_MES_DETALLE && indicador !== MES_A_MES_TOTALES && !filas.some((fila) => fila.id === indicador)) indicador = MES_A_MES_DETALLE;
+  lista.innerHTML = `<option value="${MES_A_MES_DETALLE}">Ingresos y cada gasto</option><option value="${MES_A_MES_TOTALES}">Ingresos y total de gastos</option>`
+    + filas.map((fila) => `<option value="${escapeHtml(fila.id)}">${escapeHtml(fila.nombre)}</option>`).join("");
+  lista.value = indicador;
+
+  let series;
+  if (indicador === MES_A_MES_DETALLE) series = filas.filter((fila) => fila.id === "ingresos" || (fila.gasto && !fila.total));
+  else if (indicador === MES_A_MES_TOTALES) series = filas.filter((fila) => fila.id === "ingresos" || fila.id === "gastos");
+  else series = filas.filter((fila) => fila.id === indicador);
+  // en el detalle estan casi todas dibujadas: resaltarlas a todas no dice nada
+  const dibujadas = new Set(series.length <= 2 ? series.map((serie) => serie.id) : []);
+  const enSoles = series.every((serie) => serie.dinero);
+  const leyenda = series.map((serie) => `<span>${puntoDeFilaMesAMes(serie)}${escapeHtml(serie.nombre)}</span>`).join("");
+  const conDecimales = (valor) => Number(valor || 0).toLocaleString("es-PE", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+  const celda = (fila, valor) => (fila.dinero ? conDecimales(valor) : valor);
+  const total = (fila) => (fila.suma ? celda(fila, fila.valores.reduce((suma, valor) => suma + valor, 0)) : "—");
+
+  cuerpo.innerHTML = `
+    <div class="chart-summary">
+      <span>${mesCortoMesAMes(meses[0])} a ${mesCortoMesAMes(meses[meses.length - 1])} · ${meses.length} meses${enSoles ? " · montos en soles" : ""}</span>
+    </div>
+    <div class="mes-a-mes-leyenda">${leyenda}</div>
+    <div class="year-chart-lienzo">${graficoDeLineasMesAMes(meses, series)}</div>
+    <div class="table-wrap"><table class="year-chart-table mes-a-mes-tabla">
+      <thead><tr><th>Indicador</th>${meses.map((month) => `<th>${mesCortoMesAMes(month)}</th>`).join("")}<th>Total</th></tr></thead>
+      <tbody>
+        ${filas.map((fila) => `<tr data-mes-a-mes-fila="${escapeHtml(fila.id)}" class="${[fila.total ? "mes-a-mes-total" : "", dibujadas.has(fila.id) ? "elegida" : ""].join(" ").trim()}" title="Ver en el gráfico">
+          <td>${puntoDeFilaMesAMes(fila, { vacio: !fila.dinero })}${escapeHtml(fila.nombre)}</td>${fila.valores.map((valor) => `<td>${celda(fila, valor)}</td>`).join("")}<td>${total(fila)}</td>
+        </tr>`).join("")}
+      </tbody>
+    </table></div>
+    <p class="mes-a-mes-nota">Toca una fila para verla sola en el gráfico.</p>
+  `;
+}
+
+/* CM trae citas, cobros y egresos por rango de fechas (solo lo que la
+   pantalla necesita), asi que antes de dibujar todos los meses hay que
+   pedirselos al servidor una vez; despues quedan en memoria mientras la
+   pagina siga abierta. Si la carga falla se dibuja con lo que haya y se
+   vuelve a intentar la proxima vez que se abra. */
+let mesAMesYaCargado = false;
+
+function abrirMesAMes() {
+  const dialogo = $("#mesAMesDialog");
+  const cuerpo = $("#mesAMesBody");
+  if (!dialogo || !cuerpo) return;
+  dialogo.showModal();
+  if (API_ENABLED && apiToken && !mesAMesYaCargado) {
+    cuerpo.innerHTML = `<p class="muted">Cargando todos los meses…</p>`;
+    const hoy = todayISO();
+    const inicio = new Date(Number(hoy.slice(0, 4)), Number(hoy.slice(5, 7)) - MAXIMO_DE_MESES_MES_A_MES, 1);
+    const desde = `${inicio.getFullYear()}-${String(inicio.getMonth() + 1).padStart(2, "0")}-01`;
+    Promise.resolve(refreshOperationalRangeApi(desde, monthEnd(hoy.slice(0, 7)), { rerender: false, esperarTurno: true }))
+      .then(() => { mesAMesYaCargado = true; }, () => {})
+      .then(() => { if (dialogo.open) renderGraficoMesAMes(MES_A_MES_DETALLE); });
+    return;
+  }
+  renderGraficoMesAMes(MES_A_MES_DETALLE);
+}
+
 function renderReports() {
   if (!$("#reportMonth").value) $("#reportMonth").value = todayISO().slice(0, 7);
   if (!$("#compareMonth").value) $("#compareMonth").value = previousMonth($("#reportMonth").value);
@@ -10485,16 +10903,16 @@ function renderReports() {
   $("#reportPurchaseExpenses").textContent = money(metrics.purchaseExpenses);
   $("#reportUtilityPurchases").textContent = money(metrics.utilityPurchases);
 
-  const compareRows = [
-    ["Ingresos", money(metrics.income), money(compare.income), money(metrics.income - compare.income)],
-    ["Gastos compras", money(metrics.purchaseExpenses), money(compare.purchaseExpenses), money(metrics.purchaseExpenses - compare.purchaseExpenses)],
-    ["Compras con utilidad", money(metrics.utilityPurchases), money(compare.utilityPurchases), money(metrics.utilityPurchases - compare.utilityPurchases)],
-    ["Pagos a terceros", money(metrics.staffExpenses), money(compare.staffExpenses), money(metrics.staffExpenses - compare.staffExpenses)],
-    ["Pacientes nuevos", metrics.newPatients.length, compare.newPatients.length, metrics.newPatients.length - compare.newPatients.length],
-    ["Pacientes atendidos", metrics.attended, compare.attended, metrics.attended - compare.attended],
-    ["Pacientes con cita", metrics.patientsSeen, compare.patientsSeen, metrics.patientsSeen - compare.patientsSeen]
-  ].map(([label, current, previous, variation]) => `<tr><td>${label}</td><td>${current}</td><td>${previous}</td><td><strong>${variation}</strong></td></tr>`).join("");
-  $("#monthCompareReport").innerHTML = `<table><thead><tr><th>Indicador</th><th>${monthLabel(month)}</th><th>${monthLabel(compareMonth)}</th><th>Variacion</th></tr></thead><tbody>${compareRows}</tbody></table>`;
+  /* Las filas salen de filasDeMesAMes: cada gasto va en su tipo, con su
+     punto de color, y son las mismas filas del grafico de todos los meses
+     (icono del panel). */
+  const compareRows = filasDeMesAMes([month, compareMonth]).map((fila) => {
+    const [current, previous] = fila.valores;
+    const escribir = (valor) => (fila.dinero ? money(valor) : valor);
+    return `<tr${fila.total ? ` class="mes-a-mes-total"` : ""}><td>${puntoDeFilaMesAMes(fila, { vacio: !fila.dinero })}${escapeHtml(fila.nombre)}</td><td>${escribir(current)}</td><td>${escribir(previous)}</td><td><strong>${escribir(Math.round((current - previous) * 100) / 100)}</strong></td></tr>`;
+  }).join("");
+  $("#monthCompareReport").classList.add("mes-a-mes-detallado");
+  $("#monthCompareReport").innerHTML = `<table><thead><tr><th>Indicador</th><th>${monthLabel(month)}</th><th>${monthLabel(compareMonth)}</th><th>Variación</th></tr></thead><tbody>${compareRows}</tbody></table>`;
   renderDailyIncomeBreakdown(month);
   renderSemanaASemana(month, compareMonth, false);
 
@@ -11221,7 +11639,13 @@ function renderStaffPayments() {
       ? `${visibles.length} pago${visibles.length === 1 ? "" : "s"} en ${mes ? monthLabel(mes) : "todos los meses"}: ${money(total)}`
       : "";
   }
-  table.innerHTML = visibles.map((payment) => `<tr>
+  /* Un pago «Otro» no dice en que se fue: lleva debajo una linea con el
+     tipo, para elegirlo o corregirlo. Va en su propia linea porque la lista
+     es angosta y dentro de la columna el desplegable quedaba cortado. */
+  const lineaDelTipo = (payment) => (String(payment.type || "OTRO").toUpperCase() === "OTRO"
+    ? `<tr class="fila-del-tipo-de-gasto"><td></td><td colspan="6"><span class="muted">En qué se fue:</span> ${celdaDelTipoDeGasto(payment)}</td></tr>`
+    : "");
+  table.innerHTML = visibles.map((payment) => `<tr${String(payment.type || "OTRO").toUpperCase() === "OTRO" ? ` class="con-fila-del-tipo-de-gasto"` : ""}>
     <td>${formatDate(payment.date)}</td>
     <td>${escapeHtml(payment.person || "")}</td>
     <td>${escapeHtml(payment.type || "OTRO")}</td>
@@ -11231,7 +11655,7 @@ function renderStaffPayments() {
     <td class="row-actions">${sePuedeEditarPagoDePersonal(payment)
       ? `<button class="small-btn" data-edit-staff-payment="${payment.id}">Editar</button>`
       : ""}${isAdmin() ? `<button class="small-btn danger-btn" data-delete-staff-payment="${payment.id}">Eliminar</button>` : ""}</td>
-  </tr>`).join("") || `<tr><td colspan="7">${staffPayments().length ? "No hay pagos en el mes elegido." : "Aún no hay pagos de personal o terceros."}</td></tr>`;
+  </tr>${lineaDelTipo(payment)}`).join("") || `<tr><td colspan="7">${staffPayments().length ? "No hay pagos en el mes elegido." : "Aún no hay pagos de personal o terceros."}</td></tr>`;
 }
 
 function openAppointment(appointment = {}) {
@@ -12330,7 +12754,80 @@ function bindEvents() {
     form.detail.value = "";
     form.amount.value = "";
     form.receipt.value = "";
+    prepararTipoDeGasto(form);
     $("#expenseDialog").showModal();
+  });
+
+  /* El tipo se sugiere solo mientras se escribe el detalle: "resinas" pone
+     Materiales, "alquiler" pone Local. Casi siempre es confirmar. Si se
+     eligio uno a mano, lo escrito despues ya no lo cambia. */
+  function prepararTipoDeGasto(form) {
+    const select = form.tipo;
+    if (!select) return;
+    select.innerHTML = `<option value="">Elige en qué se fue</option>` + TIPOS_DE_GASTO
+      .map((tipo) => `<option value="${tipo.id}">${escapeHtml(tipo.nombre)}</option>`)
+      .join("");
+    select.value = "";
+    delete select.dataset.elegidoAMano;
+    mostrarPistaDelTipo(form, "");
+  }
+
+  function mostrarPistaDelTipo(form, origen) {
+    const hint = $("#expenseTipoHint");
+    if (!hint) return;
+    const tipo = tipoDeGastoPorId(form.tipo.value);
+    hint.textContent = tipo ? `${origen}${tipo.ejemplo}` : "Materiales, laboratorio, personal, local, equipos, oficina o retiro del dueño.";
+  }
+
+  $("#expenseForm textarea[name=detail]")?.addEventListener("input", (event) => {
+    const form = event.target.form;
+    if (!form?.tipo || form.tipo.dataset.elegidoAMano) return;
+    const sugerido = sugerirTipoDeGasto(event.target.value);
+    form.tipo.value = sugerido;
+    mostrarPistaDelTipo(form, sugerido ? "Sugerido por el detalle: " : "");
+  });
+
+  $("#expenseForm select[name=tipo]")?.addEventListener("change", (event) => {
+    if (event.target.value) event.target.dataset.elegidoAMano = "1";
+    else delete event.target.dataset.elegidoAMano;
+    mostrarPistaDelTipo(event.target.form, "");
+  });
+
+  /* Clasificar un egreso ya anotado, desde la lista de egresos del dia o la
+     de pagos a personal y terceros. */
+  document.addEventListener("change", async (event) => {
+    const select = event.target.closest?.("select[data-tipo-expense]");
+    if (!select) return;
+    if (!canManageExpenses()) {
+      uiAlert("Tu usuario no tiene permiso para clasificar egresos.");
+      render();
+      return;
+    }
+    const expense = state.expenses.find((item) => item.id === select.dataset.tipoExpense);
+    const tipo = tipoDeGastoPorId(select.value);
+    if (!expense || !tipo) return;
+    select.disabled = true;
+    try {
+      await clasificarEgresoApi(expense.id, tipo.id);
+    } catch (error) {
+      uiAlert(error.message);
+      render();
+      return;
+    }
+    expense.tipo = tipo.id;
+    if (!API_ENABLED) {
+      addLocalAuditEvent("EGRESO_CLASIFICADO", `Clasificó el egreso "${expense.detail || "sin detalle"}" de ${money(expense.amount)} como ${tipo.nombre}`, "");
+      saveState();
+    }
+    render();
+  });
+
+  // la ventana de «Mes a mes» con todos los meses
+  $("#openMesAMesBtn")?.addEventListener("click", abrirMesAMes);
+  $("#mesAMesIndicador")?.addEventListener("change", () => renderGraficoMesAMes());
+  $("#mesAMesBody")?.addEventListener("click", (event) => {
+    const fila = event.target.closest("[data-mes-a-mes-fila]");
+    if (fila) renderGraficoMesAMes(fila.dataset.mesAMesFila);
   });
   on('#appointmentForm select[name="patientId"]', "change", syncAppointmentDoctor);
   on('#historyForm input[name="date"]', "change", () => {
@@ -14289,10 +14786,16 @@ function bindEvents() {
       uiAlert("Completa el detalle y el monto del egreso.");
       return;
     }
+    if (!tipoDeGastoPorId(data.tipo)) {
+      uiAlert("Falta decir en qué se fue el gasto: elige el tipo.");
+      $("#expenseForm select[name=tipo]")?.focus();
+      return;
+    }
     const expense = {
       id: uid("exp"),
       date: operatingDate(),
       detail: data.detail.trim(),
+      tipo: data.tipo,
       amount: Number(data.amount || 0),
       method: data.method,
       source: data.source,

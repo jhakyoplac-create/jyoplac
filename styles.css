@@ -9105,3 +9105,117 @@ dialog.ui-dialogo {
 .cumple-bloque {
   margin-top: 22px;
 }
+
+/* ---------- En que se fue el egreso («¿En qué se fue?», 2026-12-22) ----------
+   La etiqueta y el desplegable de las listas de egresos, y la pista debajo
+   del campo en el formulario. Igual que en el dental de EmpresaFacil. */
+.tipo-gasto-select { font-size: 12.5px; padding: 4px 6px; max-width: 220px; }
+.tipo-gasto-chip { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-size: 13px; }
+.tipo-gasto-chip i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; flex: none; }
+.tipo-gasto-pista { display: block; margin-top: 4px; font-size: 12px; line-height: 1.35; }
+/* en la lista de pagos a personal y terceros, el pago «Otro» lleva el tipo en
+   una linea propia debajo: las dos se leen como una sola fila */
+tr.con-fila-del-tipo-de-gasto > td { border-bottom: 0; padding-bottom: 2px; }
+tr.fila-del-tipo-de-gasto > td { padding-top: 0; font-size: 12.5px; }
+tr.fila-del-tipo-de-gasto .tipo-gasto-select { max-width: 240px; }
+
+/* ---------- «Mes a mes» detallado y su ventana de todos los meses ---------- */
+#mesAMesDialog {
+  width: min(1040px, calc(100vw - 40px));
+}
+#mesAMesIndicador {
+  width: auto;
+  min-width: 210px;
+  max-width: 100%;
+}
+/* las lineas que no son la primera: finas, cada una con su color (viene en
+   el propio dibujo) */
+.report-line-chart .chart-line-fina {
+  stroke: #8a949b;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.report-line-chart.mes-a-mes-chart circle.chart-punto-fino {
+  stroke-width: 1.8;
+}
+/* los montos de los puntos llevan un borde blanco para leerse encima de las
+   lineas; los de las lineas finas, un poco mas chicos */
+.report-line-chart.mes-a-mes-chart .chart-value {
+  paint-order: stroke;
+  stroke: #fff;
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+.report-line-chart.mes-a-mes-chart .chart-value-fina {
+  font-size: 11px;
+}
+/* el punto de color junto al nombre: en la leyenda, en la tabla de la ventana
+   y en el panel. Sin color propio lleva el del sistema. */
+.mes-a-mes-punto {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  margin-right: 7px;
+  background: #00a6d6;
+  vertical-align: baseline;
+}
+.mes-a-mes-punto.vacio {
+  background: transparent !important;
+}
+.mes-a-mes-leyenda {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 16px;
+  margin: 2px 0 4px 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.mes-a-mes-leyenda span {
+  white-space: nowrap;
+}
+/* el panel de Reportes no crece sin fin con las filas: llega hasta el alto de
+   su vecino «Semana a semana» y de ahi en adelante lleva barra vertical, con
+   la cabecera quieta */
+#monthCompareReport.mes-a-mes-detallado {
+  max-height: 540px;
+  overflow: auto;
+  padding-right: 4px;
+}
+#monthCompareReport.mes-a-mes-detallado thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface);
+}
+/* en el celular el grafico entra a lo ancho y solo la tabla se desliza de lado */
+#mesAMesBody {
+  min-width: 0;
+}
+#mesAMesBody .table-wrap {
+  overflow-x: auto;
+}
+.mes-a-mes-tabla tbody tr {
+  cursor: pointer;
+}
+.mes-a-mes-tabla tbody tr:hover td {
+  background: rgba(28, 31, 35, 0.04);
+}
+.mes-a-mes-tabla tr.elegida td:first-child {
+  color: var(--ink);
+  font-weight: 800;
+}
+.mes-a-mes-tabla tr.mes-a-mes-total td,
+#monthCompareReport tr.mes-a-mes-total td {
+  font-weight: 800;
+}
+/* los montos del panel no se parten en dos renglones */
+#monthCompareReport.mes-a-mes-detallado td:not(:first-child) {
+  white-space: nowrap;
+}
+.mes-a-mes-nota {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}

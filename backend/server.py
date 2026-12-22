@@ -289,8 +289,24 @@ def ensure_column(conn, table, column, definition):
         conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
 
 
+# En que se fue cada egreso (materiales, laboratorio, local...). Son los
+# mismos tipos del dental de EmpresaFacil; lo que no este en la lista no se
+# guarda. Vacio quiere decir "sin clasificar".
+TIPOS_DE_GASTO = {
+    "MATERIALES", "LABORATORIO", "PERSONAL", "LOCAL", "SERVICIOS", "PUBLICIDAD",
+    "IMPUESTOS", "RESIDUOS_SOLIDOS", "EQUIPOS", "OFICINA", "RETIRO",
+}
+
+
+def tipo_de_gasto_valido(valor):
+    tipo = str(valor or "").strip().upper()
+    return tipo if tipo in TIPOS_DE_GASTO else ""
+
+
 def migrate_db(conn):
     ensure_column(conn, "proformas", "ficha", "TEXT")
+    # el tipo de gasto del egreso («¿En que se fue?»); los de antes quedan vacios
+    ensure_column(conn, "expenses", "tipo", "TEXT")
     # las firmas dibujadas en pantalla de la proforma (paciente y doctor), en JSON
     ensure_column(conn, "proformas", "firmas", "TEXT")
     ensure_column(conn, "patients", "birth_date", "TEXT")
@@ -3682,6 +3698,24 @@ class DentalHandler(SimpleHTTPRequestHandler):
                     conn.execute("DELETE FROM expenses WHERE id = ?", (item_id,))
                 anotar(user, "EGRESO_ELIMINADO", "Elimino un egreso de la caja")
                 return send_json(self, {"ok": True, "id": item_id})
+            if data.get("clasificar"):
+                # Solo cambia la etiqueta «¿En que se fue?» de un egreso ya
+                # anotado. No toca monto, fecha ni caja, asi que no importa si
+                # el dia ya cerro ni cuantos dias tiene el egreso.
+                item_id = data.get("id")
+                tipo = tipo_de_gasto_valido(data.get("tipo"))
+                if not item_id or not tipo:
+                    return send_json(self, {"error": "Indica el egreso y en que se fue."}, 400)
+                with db() as conn:
+                    fila = conn.execute(
+                        "SELECT detail, amount FROM expenses WHERE id = ?", (item_id,)
+                    ).fetchone()
+                    if not fila:
+                        return send_json(self, {"error": "Egreso no encontrado."}, 404)
+                    conn.execute("UPDATE expenses SET tipo = ? WHERE id = ?", (tipo, item_id))
+                anotar(user, "EGRESO_CLASIFICADO",
+                       f"Clasifico el egreso \"{fila['detail'] or 'sin detalle'}\" de S/ {float(fila['amount'] or 0):.2f} como {tipo}")
+                return send_json(self, {"ok": True, "id": item_id, "tipo": tipo})
             item_id = data.get("id") or now_id("exp")
             with db() as conn:
                 # La ventana para corregir se comprueba tambien aqui: el boton
@@ -3706,14 +3740,15 @@ class DentalHandler(SimpleHTTPRequestHandler):
                     """
                     INSERT INTO expenses (
                       id, date, detail, amount, method, source, receipt,
-                      category, person, type, closed
+                      category, person, type, closed, tipo
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(id) DO UPDATE SET
                       date=excluded.date, detail=excluded.detail, amount=excluded.amount,
                       method=excluded.method, source=excluded.source, receipt=excluded.receipt,
                       category=excluded.category, person=excluded.person, type=excluded.type,
-                      closed=excluded.closed
+                      closed=excluded.closed,
+                      tipo=COALESCE(excluded.tipo, expenses.tipo)
                     """,
                     (
                         item_id,
@@ -3727,6 +3762,10 @@ class DentalHandler(SimpleHTTPRequestHandler):
                         data.get("person", ""),
                         data.get("type", ""),
                         1 if data.get("closed") else 0,
+                        # Si el pedido no trae un tipo valido (una pantalla abierta
+                        # con la version anterior, o la edicion de un pago), se
+                        # conserva el que ya tenia en vez de borrarlo.
+                        tipo_de_gasto_valido(data.get("tipo")) or None,
                     ),
                 )
             anotar(user, "EGRESO",

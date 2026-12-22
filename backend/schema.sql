@@ -176,6 +176,7 @@ CREATE TABLE IF NOT EXISTS expenses (
   category TEXT,
   person TEXT,
   type TEXT,
+  tipo TEXT,
   closed INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
